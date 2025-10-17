@@ -6,6 +6,8 @@
 # For ethical considerations, ignore the raw data files
 data/
 
+# Ignore the virtual environment
+flight_env/
 
 # User-specific files
 *.rsuser
