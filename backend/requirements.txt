@@ -1,0 +1,13 @@
+# Core Framework and Server
+fastapi
+uvicorn[standard] # Needed to serve the FastAPI application
+
+# Data Processing and Analytics
+pandas
+numpy
+
+# Testing (for development and CI/CD)
+pytest
+
+# Optional (Often implicit dependencies, but good practice to include)
+pydantic # FastAPI uses this heavily for data validation
