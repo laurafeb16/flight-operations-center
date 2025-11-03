@@ -1,8 +1,8 @@
 # Flight Operations Project - Development Log
 
 ## Quick Project Overview
-**What I'm building:** A smart system that predicts flight delays, maintenance issues, and profitable routes using real airline data
-**Why:** To practice and apply my skills in a business environment. Also to dig into what I learned through the Hackathon and expand on it.
+**What I'm building:** A predictive simulation platform for airline operations using 2023 flight data
+**Why:** To practice and apply my skills in a business environment. Also to dig into what I learned through the Hackathon and expand on it, with a focus on simulation.
 ---
 
 ## Phase 1: Getting to Know the Data
@@ -99,3 +99,88 @@
 - Real delays can be up to 60 hours - need to account for that
 - Maintenance predictions will have to work without perfect data
 - Weather will probably be a big factor in delays
+
+---
+
+## Phase 2: Getting the Raw Data In (Bronze Layer)
+
+### Topic: Building the Foundation for Predictive Modeling
+**Dates:** November 2-3, 2025  
+**Time spent:** 3 hours over a couple days
+
+#### Setting Up for Future Simulations
+**Goal:** Get all the raw data loaded while thinking about how it'll be used for predictive modeling later
+
+**What I did:**
+- Loaded all CSV files into SQLite with source tracking
+- Made sure to preserve everything exactly as-is for auditability
+- Thought about which fields would be important for delay prediction
+
+**Data volumes loaded:**
+- **Flight data:** 6.7 million rows - perfect for training ML models
+- **Cancelled flights:** 104,000 rows - important for understanding disruption patterns
+- **Weather data:** Daily records for each airport - key for weather-delay correlations
+- **Airports:** 364 airports with coordinates - great for geographic analysis
+
+**Hackathon connection:** This follows the medallion architecture exactly as specified in the hackathon instructions, but I'm already thinking about how to extend it for simulation capabilities
+
+**Problems I solved:**
+- Column name mismatches between files and expected schema
+- Combining 12 months of data efficiently
+- Making sure the pipeline could handle the scale needed for ML training
+
+---
+
+## Phase 3: Cleaning Data & Building QA (Silver Layer)
+
+### Topic: Data Quality for Reliable Predictions
+**Dates:** November 3, 2025  
+**Time spent:** About 4 hours
+
+#### Building Trustworthy Data for Modeling
+**Goal:** Clean the data and implement quality checks so the predictive models can be reliable
+
+**Why this matters for simulations:**
+- Bad data = bad predictions
+- Need to know exactly what data quality issues exist
+- Quarantine system lets me track patterns in data problems
+
+**implemented the 7 QA rules already set by the Hackathon:**
+1. **Missing day of week** - temporal patterns are crucial for simulations
+2. **Missing airline** - need to know who operated each flight  
+3. **Missing airports** - geographic analysis depends on this
+4. **Missing aircraft model** - fleet composition affects operations
+5. **Bad tail numbers** - aircraft tracking is important
+6. **Duplicate records** - can't have double-counting in simulations
+
+**What the QA found:**
+- **Regular flights:** Only 0.03% bad data
+- **Cancelled flights:** 17% bad data
+- **Big insight:** 15,505 cancelled flights had wrong tail numbers
+
+**Silver layer transformations:**
+- Standardized column names for consistency
+- Proper data types for analysis (dates as dates, numbers as numbers)
+- Added timestamps for tracking data freshness
+- Ready for feature engineering in the gold layer
+
+**Perfect data integrity:** 6,830,357 good records + 17,851 bad records = 6,848,208 total
+
+---
+
+## What's Next - Building the Simulation Platform
+
+### Phase 4: Gold Layer
+1. **Feature engineering** - Create ML-ready features from silver data
+2. **Delay prediction models** - Start with basic then move to advanced
+3. **Scenario simulation framework** - Build the "what-if" analysis engine
+
+### Simulation capabilities to build:
+- **Weather impact modeling** - How do different weather conditions affect delays?
+- **Route optimization** - What if we changed flight schedules?
+- **Fleet allocation** - How does aircraft age affect operations?
+- **Cost analysis** - What's the financial impact of different scenarios?
+
+
+---
+
