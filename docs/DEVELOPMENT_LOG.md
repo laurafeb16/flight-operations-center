@@ -184,3 +184,98 @@
 
 ---
 
+## Phase 4: Feature Engineering (Gold Layer)
+
+### Topic: Building the Gold Layer & Hitting Scaling Limits
+
+**Dates:** November 3-4, 2025
+**Time spent:** 10 hours across both days
+
+#### Goal
+
+Create the gold layer with engineered features for ML + simulation (delay categories, aircraft age buckets, weather flags, distance calculations, costs)
+
+#### What happened
+
+Spent both days writing the gold-layer SQL and trying to join and transform everything in SQLite, including:
+
+* Flight status logic
+* Delay buckets + boolean flags
+* Distance haversine formula
+* Weather condition classification
+* Estimated passenger counts
+* Cost estimation logic
+* Holiday tagging & quarter logic
+
+**Result:**
+Ran into repeated SQL failures and performance issues. Query complexity was too high for SQLite at this scale (6.8M rows). Debugged multiple syntax issues and type-casting problems.
+
+After two days of iteration, realized SQLite just isn't the right engine for this analytic and simulation workload.
+
+#### Key Problem Discovered
+
+SQLite works great for ingestion and cleaning, but:
+
+* Recursive feature SQL was breaking
+* Complex joins + window logic were slow
+* Limited date functions
+* No execution planner for heavy analytical queries
+* Memory blowups on feature engineering joins
+
+**Insight:**
+My gold-layer plan is valid — the database choice isn't.
+
+This is a predictive simulation system, not a notebook project.
+I need a real analytical engine.
+
+#### Decision
+
+Move the pipeline to **PostgreSQL** instead of SQLite.
+
+* Better SQL support
+* Indexing & performance at 7M+ rows
+* Works with Python + VSCode
+* Can scale for ML and the future React dashboard
+
+**Plan:**
+Replace SQLite driver, create a new Postgres DB, rerun bronze → silver → gold. Keep SQLite until validation.
+
+Realized I don't need Docker right now — local Postgres is enough to move forward.
+
+---
+
+### Thoughts
+
+**What worked**
+
+* The gold feature logic itself makes sense
+* The engineering approach is solid
+* Learned exactly where SQLite breaks down
+
+**What didn’t**
+
+* Trying to force SQLite past its intended purpose
+* Lost time debugging errors that were really engine limitations
+
+**Lesson**
+Validate infrastructure assumptions earlier when scale matters.
+Tools matter — don’t fight them.
+
+---
+
+### What's Next
+
+1. Install Postgres locally on Windows
+2. Update SQLAlchemy engine
+3. Re-run ETL into Postgres
+4. Validate counts + performance
+5. Re-run gold layer SQL successfully
+6. Begin ML modeling once gold table is stable
+
+**Short-term win:** infrastructure upgrade
+**Long-term payoff:** faster experimentation + scalable simulation engine
+
+---
+
+
+
