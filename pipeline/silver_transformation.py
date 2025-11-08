@@ -50,13 +50,13 @@ def create_silver_tables():
                 day_of_week INTEGER,
                 airline TEXT,
                 tail_number TEXT,
-                dep_airport VARCHAR(10),
+                dep_airport VARCHAR(20),
                 dep_city_name TEXT,
                 dep_time_label TEXT,
                 dep_delay NUMERIC,
                 dep_delay_tag BOOLEAN,
                 dep_delay_type TEXT,
-                arr_airport VARCHAR(10),
+                arr_airport VARCHAR(20),
                 arr_city_name TEXT,
                 arr_delay NUMERIC,
                 arr_delay_type TEXT,
@@ -85,17 +85,18 @@ def create_silver_tables():
                 day_of_week INTEGER,
                 airline TEXT,
                 tail_number TEXT,
-                dep_airport VARCHAR(10),
+                dep_airport VARCHAR(20),
                 dep_city_name TEXT,
                 dep_state_name TEXT,
                 dep_time_label TEXT,
                 dep_delay NUMERIC,
                 dep_delay_tag BOOLEAN,
                 dep_delay_type TEXT,
-                arr_airport VARCHAR(10),
+                arr_airport VARCHAR(20),
                 arr_city_name TEXT,
                 arr_state_name TEXT,
                 arr_delay NUMERIC,
+                arr_delay_tag BOOLEAN,
                 arr_delay_type TEXT,
                 flight_duration NUMERIC,
                 distance_type TEXT,
@@ -153,7 +154,7 @@ def create_silver_indexes():
         conn.commit()
         print("Indexes created successfully.")
 
-def run_qa_checks(df, source_name):
+def run_qa_checks(df, source_name, exclude_rules=None):
     """Run QA checks on a dataframe and return failed rows and QA results"""
     qa_results = []
     all_failed_rows = pd.DataFrame()
@@ -212,18 +213,22 @@ def run_qa_checks(df, source_name):
     })
     
     # Rule 5: model_null (only for bronze_us_flights)
-    if 'model' in df.columns:
-        model_null_mask = (df['model'].isna()) | (df['model'].astype(str).str.lower() == 'null')
-        failed_model = df[model_null_mask].copy()
-        if not failed_model.empty:
-            failed_model['failed_rule'] = 'model_null'
-            all_failed_rows = pd.concat([all_failed_rows, failed_model], ignore_index=True)
-        qa_results.append({
-            'source': source_name,
-            'ingestion_time': current_time,
-            'test': 'model_null',
-            'row_count': len(failed_model)
-        })
+    if exclude_rules is None:
+        exclude_rules = []
+
+    if 'model_null' not in exclude_rules:
+        if 'model' in df.columns:
+            model_null_mask = (df['model'].isna()) | (df['model'].astype(str).str.lower() == 'null')
+            failed_model = df[model_null_mask].copy()
+            if not failed_model.empty:
+                failed_model['failed_rule'] = 'model_null'
+                all_failed_rows = pd.concat([all_failed_rows, failed_model], ignore_index=True)
+            qa_results.append({
+                'source': source_name,
+                'ingestion_time': current_time,
+                'test': 'model_null',
+                'row_count': len(failed_model)
+            })
     
     # Rule 6: tail_number_wrong_length
     tail_number_mask = df['tail_number'].notna()
@@ -238,51 +243,132 @@ def run_qa_checks(df, source_name):
         'test': 'tail_number_wrong_length',
         'row_count': len(failed_tail_number)
     })
+   
+    # Remove duplicate failed rows (same row failing multiple rules - keep the first instance)
+    if not all_failed_rows.empty:
+        data_cols = [col for col in all_failed_rows.columns if col not in ['failed_rule', 'source', 'quarantine_time']]
+        all_failed_rows = all_failed_rows.drop_duplicates(subset=data_cols)
     
-    # Rule 7: duplicates
-    duplicate_check_cols = [col for col in df.columns if col not in ['id']]
+    return qa_results, all_failed_rows
+
+def run_duplicate_qa_check_sql(silver_table_name, source_name, business_key_cols):
+    """
+    Runs the full-table duplicate check using a memory-efficient SQL-native approach.
+    It identifies duplicates based on `business_key_cols`, quarantines them, 
+    and deletes them from the silver table.
+    """
+    print(f"\nStarting full-table duplicate check on {silver_table_name}...")
+    current_time = datetime.now()
+    qa_results = []
     
-    duplicate_mask = df.duplicated(subset=duplicate_check_cols, keep=False)
-    failed_duplicates = df[duplicate_mask].copy()
+    total_valid_query = f"SELECT COUNT(*) FROM {silver_table_name}"
     
-    if not failed_duplicates.empty:
-        rows_to_quarantine_mask = df.duplicated(subset=duplicate_check_cols, keep='first')
+    # 1. Identify the 'id's of all duplicate records using SQL Window Functions
+    # The CTE (Common Table Expression) ranks records with the same business key.
+    # Rank > 1 means it's a duplicate. We want to keep one instance (RANK = 1).
+    key_cols_sql = ', '.join(business_key_cols)
+    
+    # SQL to select the IDs of all duplicate records (keeping the one with the lowest ID)
+    duplicate_ids_query = f"""
+    WITH RankedFlights AS (
+        SELECT
+            id,
+            {key_cols_sql},
+            ROW_NUMBER() OVER (PARTITION BY {key_cols_sql} ORDER BY id) as rn
+        FROM {silver_table_name}
+    )
+    SELECT id
+    FROM RankedFlights
+    WHERE rn > 1;
+    """
+    
+    # Execute the query to get the IDs of the rows to be quarantined/deleted
+    with engine.connect() as conn:
+        duplicate_ids_result = conn.execute(text(duplicate_ids_query)).fetchall()
         
-        failed_duplicates = df[rows_to_quarantine_mask].copy()
+    duplicate_ids = [row[0] for row in duplicate_ids_result]
+    rows_to_quarantine_delete = len(duplicate_ids)
+    
+    if rows_to_quarantine_delete == 0:
+        print(" - No full-table duplicates found.")
+        # Need to fetch the current total count for metrics update
+        with engine.connect() as conn:
+            final_silver_count = conn.execute(text(total_valid_query)).fetchone()[0]
+        return [], 0, final_silver_count
+    
+    print(f" - Found {rows_to_quarantine_delete:,} duplicate rows (based on: {key_cols_sql}).")
+    
+    # 2. Quarantine the failed duplicates
+    # Use the identified IDs to SELECT the full rows for quarantine
+    id_list_str = ', '.join(map(str, duplicate_ids))
+    
+    # a. Fetch full duplicate data for quarantine table
+    # This is the only time we load data, and it's only the duplicate subset.
+    query_full_quarantine = f"SELECT * FROM {silver_table_name} WHERE id IN ({id_list_str})"
+    full_duplicate_rows = pd.read_sql(query_full_quarantine, con=engine)
+    
+    # b. Prepare and insert into quarantine table (re-using the logic from silver_transformation)
+    full_duplicate_rows['quarantine_time'] = current_time
+    full_duplicate_rows['failed_rule'] = 'duplicates_full_table'
+    full_duplicate_rows['source'] = source_name
+    
+    # --- Prepare for Quarantine Insert (using the column mapping logic) ---
+    quarantine_cols_mapping = {
+        # ... (Include all target columns for data_qa_quarantine table)
+        # Using the column mapping from silver_transformation for consistency
+        'source': 'source', 'quarantine_time': 'quarantine_time', 'failed_rule': 'failed_rule',
+        'flight_date': ['flightdate', 'flight_date'], 'day_of_week': 'day_of_week',
+        'airline': 'airline', 'tail_number': 'tail_number', 'dep_airport': 'dep_airport',
+        'arr_airport': 'arr_airport', # etc.
+    }
+    
+    quarantine_data = pd.DataFrame()
+    for target_col, source_cols in quarantine_cols_mapping.items():
+        if not isinstance(source_cols, list): source_cols = [source_cols]
         
-        if not failed_duplicates.empty: # Re-check after filtering to only keep (N-1)
-            failed_duplicates['failed_rule'] = 'duplicates'
-            all_failed_rows = pd.concat([all_failed_rows, failed_duplicates], ignore_index=True)
-            
+        found_source = False
+        for src_col in source_cols:
+            if src_col in full_duplicate_rows.columns:
+                quarantine_data[target_col] = full_duplicate_rows[src_col]
+                found_source = True
+                break
+        if not found_source:
+            quarantine_data[target_col] = None # Ensure column exists
+
+    quarantine_data.to_sql('data_qa_quarantine', con=engine, if_exists='append', index=False, chunksize=10000)
+    print(f" - Quarantined {rows_to_quarantine_delete:,} duplicate rows.")
+
+    # 3. Delete duplicates from silver_us_flights
+    with engine.begin() as conn:
+        delete_query = text(f"DELETE FROM {silver_table_name} WHERE id IN ({id_list_str})")
+        conn.execute(delete_query)
+        
+        # Get the final count of valid records remaining in the silver table
+        final_silver_count = conn.execute(text(total_valid_query)).fetchone()[0]
+        
+    print(f" - Removed {rows_to_quarantine_delete:,} duplicate rows from {silver_table_name}.")
+
+    # 4. Add QA metrics for the log table
     qa_results.append({
         'source': source_name,
         'ingestion_time': current_time,
-        'test': 'duplicates',
-        'row_count': len(failed_duplicates)
+        'test': 'duplicates_full_table',
+        'row_count': rows_to_quarantine_delete
     })
     
-    # Remove duplicate failed rows (same row failing multiple rules - keep the first instance)
-    if not all_failed_rows.empty:
-        all_failed_rows = all_failed_rows.drop_duplicates(subset=[col for col in all_failed_rows.columns if col != 'failed_rule'])
-    
-    return qa_results, all_failed_rows
+    return qa_results, rows_to_quarantine_delete, final_silver_count
 
 def transform_to_silver(df):
     """Transform dataframe to silver layer format"""
     silver_data = df.copy()
 
-    if 'flightdate' in silver_data.columns and 'flight_date' not in silver_data.columns:
-        silver_data = silver_data.rename(columns={'flightdate': 'flight_date'})
-    
-    if 'delay_lastaircraft' in silver_data.columns and 'delay_last_aircraft' not in silver_data.columns:
-        silver_data = silver_data.rename(columns={'delay_lastaircraft': 'delay_last_aircraft'})
-
+    # Handle column name variations
     rename_map = {
-    'flightdate': 'flight_date',
-    'delay_lastaircraft': 'delay_last_aircraft',
-    'dep_cityname': 'dep_city_name',
-    'arr_cityname': 'arr_city_name',
-    'deptime_label': 'dep_time_label'
+        'flightdate': 'flight_date',
+        'delay_lastaircraft': 'delay_last_aircraft',
+        'dep_cityname': 'dep_city_name',
+        'arr_cityname': 'arr_city_name',
+        'deptime_label': 'dep_time_label'
     }
 
     for old, new in rename_map.items():
@@ -293,6 +379,7 @@ def transform_to_silver(df):
     silver_data['flight_date'] = pd.to_datetime(silver_data['flight_date'], errors='coerce')
     silver_data['flight_month'] = silver_data['flight_date'].dt.to_period('M').dt.to_timestamp()
     silver_data['day_of_week'] = pd.to_numeric(silver_data['day_of_week'], errors='coerce').fillna(0).astype(int)
+    
     # Convert delay columns to numeric
     delay_columns = ['dep_delay', 'arr_delay', 'flight_duration', 'delay_carrier', 
                     'delay_weather', 'delay_nas', 'delay_security', 'delay_last_aircraft', 'aircraft_age']
@@ -302,11 +389,16 @@ def transform_to_silver(df):
     
     # Convert boolean columns
     boolean_cols = ['dep_delay_tag', 'cancelled', 'diverted']
-    if 'arr_delay_tag' in silver_data.columns:
-        boolean_cols.append('arr_delay_tag')
     for col in boolean_cols:
         if col in silver_data.columns:
             silver_data[col] = silver_data[col].astype(str).str.lower().isin(['true', '1', 'yes', 't'])
+
+    # Extract state names from city names
+    if 'dep_city_name' in silver_data.columns:
+        silver_data['dep_state_name'] = silver_data['dep_city_name'].str.extract(r',\s*([A-Z]{2})$')
+    
+    if 'arr_city_name' in silver_data.columns:
+        silver_data['arr_state_name'] = silver_data['arr_city_name'].str.extract(r',\s*([A-Z]{2})$')
 
     # Select only silver columns
     silver_columns = [
@@ -319,7 +411,7 @@ def transform_to_silver(df):
         'delay_nas', 'delay_security', 'delay_last_aircraft',
         'manufacturer', 'model', 'aircraft_age',
         'cancelled', 'diverted'
-        ]
+    ]
 
     # Add missing columns with None
     for col in silver_columns:
@@ -353,7 +445,6 @@ def silver_transformation():
     offset = 0
 
     while True:
-    
         # Read chunk
         query = f"SELECT * FROM bronze_us_flights ORDER BY id LIMIT {chunk_size} OFFSET {offset}"
         flights_chunk = pd.read_sql(query, con=engine)
@@ -363,7 +454,7 @@ def silver_transformation():
 
         print(f"Processing rows {offset:,} to {offset + len(flights_chunk):,}...")
 
-        # Add empty cancelled and diverted columns for standardization
+        # Add missing columns for standardization
         flights_chunk['cancelled'] = False
         flights_chunk['diverted'] = False
         flights_chunk['arr_delay_tag'] = False
@@ -388,7 +479,7 @@ def silver_transformation():
         if not valid_flights.empty:
             silver_data = transform_to_silver(valid_flights)
             # Write to database in chunks
-            silver_data.to_sql('silver_us_flights', con=engine, if_exists='append', index=False, method='multi', chunksize=10000)
+            silver_data.to_sql('silver_us_flights', con=engine, if_exists='append', index=False, chunksize=10000)
             total_valid += len(silver_data)
         
         offset += chunk_size
@@ -416,8 +507,18 @@ def silver_transformation():
 
         print(f"Processing rows {offset:,} to {offset + len(cancelled_chunk):,}...")
     
-        # Run QA checks (excluding model_null rule)
-        qa_results, failed_rows = run_qa_checks(cancelled_chunk, 'bronze_us_flights_cancelled_diverted')
+        # Add missing columns for cancelled/diverted table
+        cancelled_chunk['arr_delay_tag'] = False
+        cancelled_chunk['manufacturer'] = None
+        cancelled_chunk['model'] = None
+        cancelled_chunk['aircraft_age'] = None
+
+        # Run QA checks
+        qa_results, failed_rows = run_qa_checks(
+            cancelled_chunk, 
+            'bronze_us_flights_cancelled_diverted',
+            exclude_rules=['model_null']
+        )
         all_qa_results.extend(qa_results)
         
         # Get valid rows
@@ -433,8 +534,7 @@ def silver_transformation():
         # Transform valid rows
         if not valid_cancelled.empty:
             silver_data = transform_to_silver(valid_cancelled)
-            silver_data.columns = [c.lower() for c in silver_data.columns]
-            silver_data.to_sql('silver_us_flights', con=engine, if_exists='append', index=False, method='multi', chunksize=10000)
+            silver_data.to_sql('silver_us_flights', con=engine, if_exists='append', index=False, chunksize=10000)
             cancelled_valid += len(silver_data)
 
         offset += chunk_size
@@ -451,25 +551,84 @@ def silver_transformation():
         print("Saving quarantined data...")
         all_quarantine_rows = pd.concat(quarantine_batch, ignore_index=True)
 
-
-        # Select quarantine columns
-        quarantine_cols = ['source', 'quarantine_time', 'failed_rule', 'flight_date', 'day_of_week', 'airline', 
-                          'tail_number', 'dep_airport', 'dep_city_name', 'dep_time_label', 'dep_delay', 
-                          'dep_delay_tag', 'dep_delay_type', 'arr_airport', 'arr_city_name', 'arr_state_name',
-                          'arr_delay', 'arr_delay_type', 'flight_duration', 'distance_type', 'delay_carrier', 
-                          'delay_weather', 'delay_nas', 'delay_security', 'delay_last_aircraft',
-                          'manufacturer', 'model', 'aircraft_age', 'cancelled', 'diverted']
+        # Select and rename quarantine columns to match table schema
+        quarantine_cols_mapping = {
+            'source': 'source',
+            'quarantine_time': 'quarantine_time', 
+            'failed_rule': 'failed_rule',
+            'flight_date': ['flightdate', 'flight_date'], # Map to either source column
+            'day_of_week': 'day_of_week',
+            'airline': 'airline',
+            'tail_number': 'tail_number',
+            'dep_airport': 'dep_airport',
+            'dep_city_name': ['dep_cityname', 'dep_city_name'], # Map to either source column
+            'dep_time_label': ['deptime_label', 'dep_time_label'],
+            'dep_delay': 'dep_delay',
+            'dep_delay_tag': 'dep_delay_tag',
+            'dep_delay_type': 'dep_delay_type',
+            'arr_airport': 'arr_airport',
+            'arr_city_name': ['arr_cityname', 'arr_city_name'],
+            'arr_delay': 'arr_delay',
+            'arr_delay_type': 'arr_delay_type',
+            'flight_duration': 'flight_duration',
+            'distance_type': 'distance_type',
+            'delay_carrier': 'delay_carrier',
+            'delay_weather': 'delay_weather',
+            'delay_nas': 'delay_nas',
+            'delay_security': 'delay_security',
+            'delay_last_aircraft': ['delay_lastaircraft', 'delay_last_aircraft'],
+            'manufacturer': 'manufacturer',
+            'model': 'model',
+            'aircraft_age': 'aircraft_age',
+            'cancelled': 'cancelled',
+            'diverted': 'diverted'
+        }
         
-        quarantine_data = all_quarantine_rows[[c for c in quarantine_cols if c in all_quarantine_rows.columns]]
-        quarantine_data.columns = [c.lower() for c in quarantine_data.columns]
-        quarantine_data.to_sql('data_qa_quarantine', con=engine, if_exists='append', index=False, method='multi', chunksize=10000)
+        # Prepare quarantine data with proper column names
+        quarantine_data = pd.DataFrame()
+        
+        # Use a revised loop to handle multiple source column possibilities
+        for target_col, source_cols in quarantine_cols_mapping.items():
+            # Ensure source_cols is a list for uniform processing
+            if not isinstance(source_cols, list):
+                source_cols = [source_cols]
+                
+            found_source = False
+            for src_col in source_cols:
+                if src_col in all_quarantine_rows.columns:
+                    quarantine_data[target_col] = all_quarantine_rows[src_col]
+                    found_source = True
+                    break
+            
+            if not found_source:
+                # Assign None if no source column is found (e.g., if a column didn't exist in the bronze data)
+                quarantine_data[target_col] = None
+        
+        quarantine_data.to_sql('data_qa_quarantine', con=engine, if_exists='append', index=False, chunksize=10000)
+
+    FLIGHT_BUSINESS_KEY = ['flight_date', 'airline', 'tail_number', 'dep_airport', 'dep_time_label', 'arr_airport', 'arr_delay', 'arr_delay_type', 'dep_time_label', 'flight_duration', 'distance_type']
+
+    duplicate_qa_results, rows_quarantined_by_dup, final_silver_count_after_dup_check = \
+        run_duplicate_qa_check_sql(
+            silver_table_name='silver_us_flights', 
+            source_name='silver_us_flights', # source is the table being checked
+            business_key_cols=FLIGHT_BUSINESS_KEY
+        )
+        
+    all_qa_results.extend(duplicate_qa_results)
     
+    # Update final totals for summary and metrics
+    total_quarantine_all = total_quarantine + cancelled_quarantine + rows_quarantined_by_dup
+    # total_valid_all is now the count from the silver table AFTER deletion
+    total_valid_all = final_silver_count_after_dup_check
+
     # Create indexes
     create_silver_indexes()
 
     # Print summary
     total_valid_all = total_valid + cancelled_valid
     total_quarantine_all = total_quarantine + cancelled_quarantine
+    
     with engine.connect() as conn:
         bronze_flights_count = conn.execute(text("SELECT COUNT(*) FROM bronze_us_flights")).fetchone()[0]
         bronze_cancelled_count = conn.execute(text("SELECT COUNT(*) FROM bronze_us_flights_cancelled_diverted")).fetchone()[0]
