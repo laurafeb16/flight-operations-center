@@ -1677,10 +1677,10 @@ def create_gold_predictive_features():
         with engine.connect() as connection:
             count_result = connection.execute(text("SELECT COUNT(*) FROM gold_predictive_features")).scalar()
         
-        print(f"✓ Created gold_predictive_features: {count_result:,} rows")
+        print(f"Created gold_predictive_features: {count_result:,} rows")
         
     except SQLAlchemyError as e:
-        print(f"✗ Error during Step 5: {e}")
+        print(f"Error during Step 5: {e}")
         raise
     
     # --- FINAL VALIDATION & STATISTICS ---
@@ -1736,7 +1736,7 @@ def create_gold_predictive_features():
                 connection.execute(text(stmt))
         print("✓ Cleanup complete")
     except SQLAlchemyError as e:
-        print(f"⚠ Warning: Cleanup failed (non-critical): {e}")
+        print(f"Warning: Cleanup failed (non-critical): {e}")
     
     print("\n" + "=" * 80)
     print("PIPELINE COMPLETE - gold_predictive_features ready for ML training")
@@ -1746,14 +1746,14 @@ def gold_aggregation():
     """Execute all gold table creation functions"""
     print("Creating Gold layer tables...")
     
-    #create_gold_flight_operations()
-    #create_gold_airport_metrics()
-    #create_gold_airport_network()
-    #create_gold_airline_performance()
-    #create_gold_weather_analysis()
-    #create_gold_temporal_patterns()
+    create_gold_flight_operations()
+    create_gold_airport_metrics()
+    create_gold_airport_network()
+    create_gold_airline_performance()
+    create_gold_weather_analysis()
+    create_gold_temporal_patterns()
     create_gold_kpis()
-    #create_gold_predictive_features()
+    create_gold_predictive_features()
     
     print("All Gold layer tables created successfully!")
     
