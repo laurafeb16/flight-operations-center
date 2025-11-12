@@ -24,53 +24,56 @@ import {
 // ============================================================================
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
-// Dashboard Navigation Component
-const DashboardNavigation = ({ activeDashboard, onDashboardChange, isSwitching }) => {
-  const dashboards = [
-    { 
-      id: 'operations', 
-      label: 'Operations', 
-      icon: Trophy, 
-      description: 'High-level KPIs, delay summary & overall performance'
-    },
-    { 
-      id: 'network', 
-      label: 'Network Analysis', 
-      icon: Map, 
-      description: 'Geographic routes, hub centrality & performance'
-    },
-    { 
-      id: 'weather', 
-      label: 'Weather Impact', 
-      icon: CloudRain, 
-      description: 'Correlation between weather conditions and delays'
-    },
-    { 
-      id: 'predictive', 
-      label: 'Predictive Analytics', 
-      icon: Sigma, 
-      description: 'Forecasting flight risk and key delay drivers'
-    },
-    { 
-      id: 'simulation', 
-      label: 'Scenario Simulation', 
-      icon: Settings, 
-      description: 'Interactive "what-if" operational planning'
-    },
-    { 
-      id: 'aircraft', 
-      label: 'Fleet & Airlines', 
-      icon: PlaneLanding, 
-      description: 'Aircraft age analysis and airline partner comparison'
-    },
-    { 
-      id: 'finance', 
-      label: 'Cost & Business', 
-      icon: DollarSign, 
-      description: 'Delay cost breakdown, monthly trend & ROI calculation'
-    }
-  ];
+// ============================================================================
+// DASHBOARDS CONFIGURATION
+// ============================================================================
+const dashboards = [
+  { 
+    id: 'operations', 
+    label: 'Operations', 
+    icon: Trophy, 
+    description: 'High-level KPIs, delay summary & overall performance'
+  },
+  { 
+    id: 'network', 
+    label: 'Network Analysis', 
+    icon: Map, 
+    description: 'Geographic routes, hub centrality & performance'
+  },
+  { 
+    id: 'weather', 
+    label: 'Weather Impact', 
+    icon: CloudRain, 
+    description: 'Correlation between weather conditions and delays'
+  },
+  { 
+    id: 'predictive', 
+    label: 'Predictive Analytics', 
+    icon: Sigma, 
+    description: 'Forecasting flight risk and key delay drivers'
+  },
+  { 
+    id: 'simulation', 
+    label: 'Scenario Simulation', 
+    icon: Settings, 
+    description: 'Interactive "what-if" operational planning'
+  },
+  { 
+    id: 'aircraft', 
+    label: 'Fleet & Airlines', 
+    icon: PlaneLanding, 
+    description: 'Aircraft age analysis and airline partner comparison'
+  },
+  { 
+    id: 'finance', 
+    label: 'Cost & Business', 
+    icon: DollarSign, 
+    description: 'Delay cost breakdown, monthly trend & ROI calculation'
+  }
+];
 
+// Dashboard Navigation Component
+const DashboardNavigation = ({ activeDashboard, onDashboardChange, isSwitching, dashboards }) => {
   return (
     <div className="bg-white/80 backdrop-blur-xl rounded-3xl shadow-soft border border-white/60 p-3 relative">
       {/* Loading Overlay */}
@@ -460,28 +463,32 @@ function App() {
             activeDashboard={activeDashboard}
             onDashboardChange={handleDashboardChange}
             isSwitching={isSwitching}
+            dashboards={dashboards}
           />
         </motion.div>
 
-        {/* Time Period Selector */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.2 }}
-          className="flex items-center gap-4 flex-wrap"
-        >
-          <TimePeriodSelector 
-            selected={viewMode} 
-            onChange={handleViewModeChange} 
-          />
-          
-          <PeriodNavigator 
-            viewMode={viewMode}
-            currentIndex={currentPeriodIndex}
-            maxIndex={maxIndices[viewMode] || 0}
-            onChange={setCurrentPeriodIndex}
-          />
-        </motion.div>
+        {/* Time Period Selector - Only show for Operations dashboard */}
+        {activeDashboard === 'operations' && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -20 }}
+            transition={{ duration: 0.5, delay: 0.2 }}
+            className="flex items-center gap-4 flex-wrap"
+          >
+            <TimePeriodSelector 
+              selected={viewMode} 
+              onChange={handleViewModeChange} 
+            />
+            
+            <PeriodNavigator 
+              viewMode={viewMode}
+              currentIndex={currentPeriodIndex}
+              maxIndex={maxIndices[viewMode] || 0}
+              onChange={setCurrentPeriodIndex}
+            />
+          </motion.div>
+        )}
 
         {/* Main Content Area */}
         <AnimatePresence mode="wait">
@@ -517,7 +524,7 @@ function App() {
               </motion.div>
             </motion.div>
           ) : (
-            // Dashboard Content - Only show Operations dashboard for now
+            // Dashboard Content
             <motion.div
               key={activeDashboard}
               initial={{ opacity: 0, y: 20 }}
@@ -590,15 +597,17 @@ function App() {
                 <motion.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
-                  className="bg-white rounded-2xl shadow-card p-12 text-center"
+                  className="bg-white rounded-2xl shadow-card p-12 text-center min-h-[400px] flex items-center justify-center"
                 >
-                  <div className="text-6xl mb-4">🚧</div>
-                  <h3 className="text-2xl font-bold text-slate-900 mb-2">
-                    {activeDashboard.charAt(0).toUpperCase() + activeDashboard.slice(1)} Dashboard
-                  </h3>
-                  <p className="text-slate-600">
-                    This dashboard is under development. Currently viewing Operations data.
-                  </p>
+                  <div>
+                    <div className="text-6xl mb-4">🚧</div>
+                    <h3 className="text-2xl font-bold text-slate-900 mb-2">
+                      {dashboards.find(d => d.id === activeDashboard)?.label || 'Dashboard'}
+                    </h3>
+                    <p className="text-slate-600 max-w-md">
+                      {dashboards.find(d => d.id === activeDashboard)?.description || 'This dashboard is under development.'}
+                    </p>
+                  </div>
                 </motion.div>
               )}
             </motion.div>
