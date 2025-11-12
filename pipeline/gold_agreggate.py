@@ -1221,7 +1221,7 @@ def create_gold_temporal_patterns():
     print("Finished creating gold_temporal_patterns and all indexes.")
 
 def create_gold_kpis():
-    """Create high-level KPIs table"""
+    """Create high-level KPIs table with quarterly and total rows"""
     
     query = """
     WITH daily_kpis AS (
@@ -1324,14 +1324,97 @@ def create_gold_kpis():
             
         FROM gold_flight_operations
         GROUP BY TO_CHAR(flight_date::DATE, 'YYYY-MM'), DATE_TRUNC('month', flight_date::DATE)
+    ),
+
+    quarterly_kpis AS (
+        SELECT 
+            'quarterly' as time_dimension,
+            TO_CHAR(flight_date::DATE, 'YYYY"-Q"Q') as time_period,
+            DATE_TRUNC('quarter', flight_date::DATE)::DATE as period_start_date,
+            (DATE_TRUNC('quarter', flight_date::DATE) + INTERVAL '3 months' - INTERVAL '1 day')::DATE as period_end_date,
+            
+            -- Volume Metrics
+            COUNT(*) as total_flights,
+            COUNT(DISTINCT airline) as total_airlines,
+            COUNT(DISTINCT dep_airport_code) as total_airports,
+            COUNT(DISTINCT dep_airport_code || '_' || arr_airport_code) as total_routes,
+            
+            -- Performance Metrics  
+            SUM(CASE WHEN was_cancelled THEN 1 ELSE 0 END) as total_cancellations,
+            AVG(CASE WHEN was_cancelled THEN 1.0 ELSE 0.0 END) * 100 as cancellation_rate,
+            AVG(arr_delay_min) as avg_arrival_delay_min,
+            AVG(CASE WHEN arr_delay_min <= 15 THEN 1.0 ELSE 0.0 END) * 100 as on_time_pct,
+            
+            -- Cost Metrics
+            SUM(estimated_delay_cost_usd) as total_delay_cost_usd,
+            AVG(estimated_delay_cost_usd) as avg_delay_cost_per_flight,
+            
+            -- Delay Cause Distribution
+            SUM(delay_carrier_min) as total_carrier_delay_min,
+            SUM(delay_weather_min) as total_weather_delay_min,
+            SUM(delay_nas_min) as total_nas_delay_min,
+            SUM(delay_security_min) as total_security_delay_min,
+            SUM(delay_last_aircraft_min) as total_last_aircraft_delay_min
+            
+        FROM gold_flight_operations
+        GROUP BY TO_CHAR(flight_date::DATE, 'YYYY"-Q"Q'), DATE_TRUNC('quarter', flight_date::DATE)
+    ),
+
+    total_kpis AS (
+        SELECT 
+            'total' as time_dimension,
+            'all-time' as time_period,
+            MIN(flight_date::DATE) as period_start_date,
+            MAX(flight_date::DATE) as period_end_date,
+            
+            -- Volume Metrics
+            COUNT(*) as total_flights,
+            COUNT(DISTINCT airline) as total_airlines,
+            COUNT(DISTINCT dep_airport_code) as total_airports,
+            COUNT(DISTINCT dep_airport_code || '_' || arr_airport_code) as total_routes,
+            
+            -- Performance Metrics  
+            SUM(CASE WHEN was_cancelled THEN 1 ELSE 0 END) as total_cancellations,
+            AVG(CASE WHEN was_cancelled THEN 1.0 ELSE 0.0 END) * 100 as cancellation_rate,
+            AVG(arr_delay_min) as avg_arrival_delay_min,
+            AVG(CASE WHEN arr_delay_min <= 15 THEN 1.0 ELSE 0.0 END) * 100 as on_time_pct,
+            
+            -- Cost Metrics
+            SUM(estimated_delay_cost_usd) as total_delay_cost_usd,
+            AVG(estimated_delay_cost_usd) as avg_delay_cost_per_flight,
+            
+            -- Delay Cause Distribution
+            SUM(delay_carrier_min) as total_carrier_delay_min,
+            SUM(delay_weather_min) as total_weather_delay_min,
+            SUM(delay_nas_min) as total_nas_delay_min,
+            SUM(delay_security_min) as total_security_delay_min,
+            SUM(delay_last_aircraft_min) as total_last_aircraft_delay_min
+            
+        FROM gold_flight_operations
+    ),
+
+    all_kpis AS (
+        SELECT * FROM daily_kpis
+        UNION ALL
+        SELECT * FROM weekly_kpis  
+        UNION ALL
+        SELECT * FROM monthly_kpis
+        UNION ALL
+        SELECT * FROM quarterly_kpis
+        UNION ALL
+        SELECT * FROM total_kpis
     )
 
-    SELECT * FROM daily_kpis
-    UNION ALL
-    SELECT * FROM weekly_kpis  
-    UNION ALL
-    SELECT * FROM monthly_kpis
-    ORDER BY period_start_date, time_dimension
+    SELECT * FROM all_kpis
+    ORDER BY 
+        CASE time_dimension 
+            WHEN 'total' THEN 5
+            WHEN 'quarterly' THEN 4
+            WHEN 'monthly' THEN 3
+            WHEN 'weekly' THEN 2
+            ELSE 1 
+        END,
+        period_start_date
     """
     
     with engine.connect() as connection:
@@ -1344,6 +1427,279 @@ def create_gold_kpis():
         df.to_sql('gold_kpis', con=connection, if_exists='replace', index=False)
 
     print(f"Created gold_kpis with {len(df)} rows")
+
+def create_gold_airport_kpis():
+    """
+    Calculates airport-level KPIs (Key Performance Indicators) across multiple time 
+    dimensions (daily, weekly, monthly, quarterly, and total) by departing airport,
+    and writes the result to the 'gold_airport_kpis' table using global 'engine', 'pd', and 'text'.
+    
+    NOTE: The logic to create the indexes is omitted as it is DDL, which is typically 
+    handled separately in Python data pipelines, but the core KPI calculation is intact.
+    """
+    
+    query = """
+    WITH daily_airport_kpis AS (
+        SELECT 
+            'daily' as time_dimension,
+            TO_CHAR(flight_date::DATE, 'YYYY-MM-DD') as time_period,
+            flight_date::DATE as period_start_date,
+            flight_date::DATE as period_end_date,
+            dep_airport_code as airport_code,
+            MAX(dep_airport_name) as airport_name,
+            MAX(dep_city_name) as city,
+            MAX(dep_state) as state,
+            
+            -- Volume Metrics
+            COUNT(*) as total_flights,
+            COUNT(DISTINCT airline) as total_airlines,
+            COUNT(DISTINCT arr_airport_code) as destination_airports,
+            COUNT(DISTINCT arr_airport_code) as total_routes,
+            
+            -- Performance Metrics  
+            SUM(CASE WHEN was_cancelled THEN 1 ELSE 0 END) as total_cancellations,
+            AVG(CASE WHEN was_cancelled THEN 1.0 ELSE 0.0 END) * 100 as cancellation_rate,
+            AVG(dep_delay_min) as avg_dep_delay_min,
+            AVG(arr_delay_min) as avg_arr_delay_min,
+            AVG(CASE WHEN arr_delay_min <= 15 THEN 1.0 ELSE 0.0 END) * 100 as pct_on_time_arrivals,
+            AVG(CASE WHEN dep_delay_min <= 15 THEN 1.0 ELSE 0.0 END) * 100 as pct_on_time_departures,
+            
+            -- Cost Metrics
+            SUM(estimated_delay_cost_usd) as total_delay_cost_usd,
+            AVG(estimated_delay_cost_usd) as avg_delay_cost_per_flight,
+            
+            -- Delay Cause Distribution
+            AVG(delay_carrier_min) as avg_carrier_delay,
+            AVG(delay_weather_min) as avg_weather_delay,
+            AVG(delay_nas_min) as avg_nas_delay,
+            AVG(delay_security_min) as avg_security_delay,
+            AVG(delay_last_aircraft_min) as avg_last_aircraft_delay,
+            
+            -- Weather metrics
+            AVG(dep_weather_prcp) as avg_weather_prcp,
+            AVG(dep_weather_snow) as avg_weather_snow,
+            AVG(dep_weather_wspd) as avg_weather_wspd
+            
+        FROM gold_flight_operations
+        GROUP BY flight_date::DATE, dep_airport_code
+    ),
+
+    weekly_airport_kpis AS (
+        SELECT 
+            'weekly' as time_dimension,
+            TO_CHAR(flight_date::DATE, 'IYYY"-W"IW') as time_period,
+            MIN(flight_date::DATE) as period_start_date,
+            MAX(flight_date::DATE) as period_end_date,
+            dep_airport_code as airport_code,
+            MAX(dep_airport_name) as airport_name,
+            MAX(dep_city_name) as city,
+            MAX(dep_state) as state,
+            
+            -- Volume Metrics
+            COUNT(*) as total_flights,
+            COUNT(DISTINCT airline) as total_airlines,
+            COUNT(DISTINCT arr_airport_code) as destination_airports,
+            COUNT(DISTINCT arr_airport_code) as total_routes,
+            
+            -- Performance Metrics  
+            SUM(CASE WHEN was_cancelled THEN 1 ELSE 0 END) as total_cancellations,
+            AVG(CASE WHEN was_cancelled THEN 1.0 ELSE 0.0 END) * 100 as cancellation_rate,
+            AVG(dep_delay_min) as avg_dep_delay_min,
+            AVG(arr_delay_min) as avg_arr_delay_min,
+            AVG(CASE WHEN arr_delay_min <= 15 THEN 1.0 ELSE 0.0 END) * 100 as pct_on_time_arrivals,
+            AVG(CASE WHEN dep_delay_min <= 15 THEN 1.0 ELSE 0.0 END) * 100 as pct_on_time_departures,
+            
+            -- Cost Metrics
+            SUM(estimated_delay_cost_usd) as total_delay_cost_usd,
+            AVG(estimated_delay_cost_usd) as avg_delay_cost_per_flight,
+            
+            -- Delay Cause Distribution
+            AVG(delay_carrier_min) as avg_carrier_delay,
+            AVG(delay_weather_min) as avg_weather_delay,
+            AVG(delay_nas_min) as avg_nas_delay,
+            AVG(delay_security_min) as avg_security_delay,
+            AVG(delay_last_aircraft_min) as avg_last_aircraft_delay,
+            
+            -- Weather metrics
+            AVG(dep_weather_prcp) as avg_weather_prcp,
+            AVG(dep_weather_snow) as avg_weather_snow,
+            AVG(dep_weather_wspd) as avg_weather_wspd
+            
+        FROM gold_flight_operations
+        GROUP BY TO_CHAR(flight_date::DATE, 'IYYY"-W"IW'), dep_airport_code
+    ),
+
+    monthly_airport_kpis AS (
+        SELECT 
+            'monthly' as time_dimension,
+            TO_CHAR(flight_date::DATE, 'YYYY-MM') as time_period,
+            DATE_TRUNC('month', flight_date::DATE)::DATE as period_start_date,
+            (DATE_TRUNC('month', flight_date::DATE) + INTERVAL '1 month' - INTERVAL '1 day')::DATE as period_end_date,
+            dep_airport_code as airport_code,
+            MAX(dep_airport_name) as airport_name,
+            MAX(dep_city_name) as city,
+            MAX(dep_state) as state,
+            
+            -- Volume Metrics
+            COUNT(*) as total_flights,
+            COUNT(DISTINCT airline) as total_airlines,
+            COUNT(DISTINCT arr_airport_code) as destination_airports,
+            COUNT(DISTINCT arr_airport_code) as total_routes,
+            
+            -- Performance Metrics  
+            SUM(CASE WHEN was_cancelled THEN 1 ELSE 0 END) as total_cancellations,
+            AVG(CASE WHEN was_cancelled THEN 1.0 ELSE 0.0 END) * 100 as cancellation_rate,
+            AVG(dep_delay_min) as avg_dep_delay_min,
+            AVG(arr_delay_min) as avg_arr_delay_min,
+            AVG(CASE WHEN arr_delay_min <= 15 THEN 1.0 ELSE 0.0 END) * 100 as pct_on_time_arrivals,
+            AVG(CASE WHEN dep_delay_min <= 15 THEN 1.0 ELSE 0.0 END) * 100 as pct_on_time_departures,
+            
+            -- Cost Metrics
+            SUM(estimated_delay_cost_usd) as total_delay_cost_usd,
+            AVG(estimated_delay_cost_usd) as avg_delay_cost_per_flight,
+            
+            -- Delay Cause Distribution
+            AVG(delay_carrier_min) as avg_carrier_delay,
+            AVG(delay_weather_min) as avg_weather_delay,
+            AVG(delay_nas_min) as avg_nas_delay,
+            AVG(delay_security_min) as avg_security_delay,
+            AVG(delay_last_aircraft_min) as avg_last_aircraft_delay,
+            
+            -- Weather metrics
+            AVG(dep_weather_prcp) as avg_weather_prcp,
+            AVG(dep_weather_snow) as avg_weather_snow,
+            AVG(dep_weather_wspd) as avg_weather_wspd
+            
+        FROM gold_flight_operations
+        GROUP BY TO_CHAR(flight_date::DATE, 'YYYY-MM'), DATE_TRUNC('month', flight_date::DATE), dep_airport_code
+    ),
+
+    quarterly_airport_kpis AS (
+        SELECT 
+            'quarterly' as time_dimension,
+            TO_CHAR(flight_date::DATE, 'YYYY"-Q"Q') as time_period,
+            DATE_TRUNC('quarter', flight_date::DATE)::DATE as period_start_date,
+            (DATE_TRUNC('quarter', flight_date::DATE) + INTERVAL '3 months' - INTERVAL '1 day')::DATE as period_end_date,
+            dep_airport_code as airport_code,
+            MAX(dep_airport_name) as airport_name,
+            MAX(dep_city_name) as city,
+            MAX(dep_state) as state,
+            
+            -- Volume Metrics
+            COUNT(*) as total_flights,
+            COUNT(DISTINCT airline) as total_airlines,
+            COUNT(DISTINCT arr_airport_code) as destination_airports,
+            COUNT(DISTINCT arr_airport_code) as total_routes,
+            
+            -- Performance Metrics  
+            SUM(CASE WHEN was_cancelled THEN 1 ELSE 0 END) as total_cancellations,
+            AVG(CASE WHEN was_cancelled THEN 1.0 ELSE 0.0 END) * 100 as cancellation_rate,
+            AVG(dep_delay_min) as avg_dep_delay_min,
+            AVG(arr_delay_min) as avg_arr_delay_min,
+            AVG(CASE WHEN arr_delay_min <= 15 THEN 1.0 ELSE 0.0 END) * 100 as pct_on_time_arrivals,
+            AVG(CASE WHEN dep_delay_min <= 15 THEN 1.0 ELSE 0.0 END) * 100 as pct_on_time_departures,
+            
+            -- Cost Metrics
+            SUM(estimated_delay_cost_usd) as total_delay_cost_usd,
+            AVG(estimated_delay_cost_usd) as avg_delay_cost_per_flight,
+            
+            -- Delay Cause Distribution
+            AVG(delay_carrier_min) as avg_carrier_delay,
+            AVG(delay_weather_min) as avg_weather_delay,
+            AVG(delay_nas_min) as avg_nas_delay,
+            AVG(delay_security_min) as avg_security_delay,
+            AVG(delay_last_aircraft_min) as avg_last_aircraft_delay,
+            
+            -- Weather metrics
+            AVG(dep_weather_prcp) as avg_weather_prcp,
+            AVG(dep_weather_snow) as avg_weather_snow,
+            AVG(dep_weather_wspd) as avg_weather_wspd
+            
+        FROM gold_flight_operations
+        GROUP BY TO_CHAR(flight_date::DATE, 'YYYY"-Q"Q'), DATE_TRUNC('quarter', flight_date::DATE), dep_airport_code
+    ),
+
+    total_airport_kpis AS (
+        SELECT 
+            'total' as time_dimension,
+            'all-time' as time_period,
+            MIN(flight_date::DATE) as period_start_date,
+            MAX(flight_date::DATE) as period_end_date,
+            dep_airport_code as airport_code,
+            MAX(dep_airport_name) as airport_name,
+            MAX(dep_city_name) as city,
+            MAX(dep_state) as state,
+            
+            -- Volume Metrics
+            COUNT(*) as total_flights,
+            COUNT(DISTINCT airline) as total_airlines,
+            COUNT(DISTINCT arr_airport_code) as destination_airports,
+            COUNT(DISTINCT arr_airport_code) as total_routes,
+            
+            -- Performance Metrics  
+            SUM(CASE WHEN was_cancelled THEN 1 ELSE 0 END) as total_cancellations,
+            AVG(CASE WHEN was_cancelled THEN 1.0 ELSE 0.0 END) * 100 as cancellation_rate,
+            AVG(dep_delay_min) as avg_dep_delay_min,
+            AVG(arr_delay_min) as avg_arr_delay_min,
+            AVG(CASE WHEN arr_delay_min <= 15 THEN 1.0 ELSE 0.0 END) * 100 as pct_on_time_arrivals,
+            AVG(CASE WHEN dep_delay_min <= 15 THEN 1.0 ELSE 0.0 END) * 100 as pct_on_time_departures,
+            
+            -- Cost Metrics
+            SUM(estimated_delay_cost_usd) as total_delay_cost_usd,
+            AVG(estimated_delay_cost_usd) as avg_delay_cost_per_flight,
+            
+            -- Delay Cause Distribution
+            AVG(delay_carrier_min) as avg_carrier_delay,
+            AVG(delay_weather_min) as avg_weather_delay,
+            AVG(delay_nas_min) as avg_nas_delay,
+            AVG(delay_security_min) as avg_security_delay,
+            AVG(delay_last_aircraft_min) as avg_last_aircraft_delay,
+            
+            -- Weather metrics
+            AVG(dep_weather_prcp) as avg_weather_prcp,
+            AVG(dep_weather_snow) as avg_weather_snow,
+            AVG(dep_weather_wspd) as avg_weather_wspd
+            
+        FROM gold_flight_operations
+        GROUP BY dep_airport_code
+    ),
+
+    all_airport_kpis AS (
+        SELECT * FROM daily_airport_kpis
+        UNION ALL
+        SELECT * FROM weekly_airport_kpis  
+        UNION ALL
+        SELECT * FROM monthly_airport_kpis
+        UNION ALL
+        SELECT * FROM quarterly_airport_kpis
+        UNION ALL
+        SELECT * FROM total_airport_kpis
+    )
+
+    SELECT * FROM all_airport_kpis
+    ORDER BY 
+        CASE time_dimension 
+            WHEN 'total' THEN 5
+            WHEN 'quarterly' THEN 4
+            WHEN 'monthly' THEN 3
+            WHEN 'weekly' THEN 2
+            ELSE 1 
+        END,
+        period_start_date,
+        airport_code
+    """
+    
+    # Assumes 'engine', 'pd', and 'text' are globally available.
+    with engine.connect() as connection:
+        df = pd.read_sql(text(query), con=connection)
+
+    print(f"Created DataFrame for gold_airport_kpis with {len(df):,} rows")
+
+    # Write results to Postgres (if_exists='replace' handles the drop/create part)
+    with engine.begin() as connection:
+        df.to_sql('gold_airport_kpis', con=connection, if_exists='replace', index=False)
+
+    print(f"Successfully created and populated the 'gold_airport_kpis' table with {len(df)} rows.")
 
 def create_gold_predictive_features():
     """
@@ -1746,14 +2102,15 @@ def gold_aggregation():
     """Execute all gold table creation functions"""
     print("Creating Gold layer tables...")
     
-    create_gold_flight_operations()
-    create_gold_airport_metrics()
-    create_gold_airport_network()
-    create_gold_airline_performance()
-    create_gold_weather_analysis()
-    create_gold_temporal_patterns()
-    create_gold_kpis()
-    create_gold_predictive_features()
+    #create_gold_flight_operations()
+    #create_gold_airport_metrics()
+    #create_gold_airport_network()
+    #create_gold_airline_performance()
+    #create_gold_weather_analysis()
+    #create_gold_temporal_patterns()
+    #create_gold_kpis()
+    create_gold_airport_kpis()
+    #create_gold_predictive_features()
     
     print("All Gold layer tables created successfully!")
     
@@ -1770,6 +2127,7 @@ def gold_aggregation():
         'gold_weather_impact_analysis',
         'gold_temporal_patterns',
         'gold_kpis',
+        'gold_airport_kpis',
         'gold_predictive_features'
     ]
     

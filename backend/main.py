@@ -1,69 +1,90 @@
-from fastapi import FastAPI, HTTPException, Query
+"""
+Flight Operations Dashboard API - Optimized Version
+Focused endpoints for the Executive Dashboard only
+"""
+
+from fastapi import FastAPI, HTTPException, Query, Path
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import create_engine, text
-from sqlalchemy.pool import NullPool
-import pandas as pd
-from typing import Optional, List, Dict
-import os
-from datetime import datetime
-
-# ============================================================================
-# DATABASE CONNECTION
-# ============================================================================
-
+from typing import Optional, Dict, List
+from datetime import date, datetime
 from dotenv import load_dotenv
+import decimal
 import os
 
-# Load .env from parent directory
+# ============================================================================
+# CONFIGURATION
+# ============================================================================
+
 load_dotenv(dotenv_path='../.env')
 
-# Then verify it loaded
-print(f"DATABASE_URL loaded: {os.getenv('DATABASE_URL', 'NOT FOUND')}")
-
-# Get connection string from environment or use default
 DATABASE_URL = os.getenv(
     'DATABASE_URL',
     'postgresql://user:334529@localhost:5432/flight_operations'
 )
 
-# Create engine with connection pooling
 engine = create_engine(
     DATABASE_URL,
     pool_size=10,
     max_overflow=20,
-    pool_pre_ping=True,  # Verify connections before using
-    echo=False  # Set to True for SQL debugging
+    pool_pre_ping=True,
+    echo=False
 )
 
-def get_db():
-    """Get database connection"""
-    return engine.connect()
-
 # ============================================================================
-# FASTAPI APP
+# FASTAPI APP SETUP
 # ============================================================================
 
 app = FastAPI(
-    title="Flight Operations API",
-    description="Real-time flight operations data and analytics",
-    version="1.0.0"
+    title="Flight Operations Dashboard API",
+    description="Optimized API for Executive Dashboard",
+    version="2.0.0"
 )
 
-origins = [
-    "http://localhost",
-    "http://localhost:5173", # <-- Allow the Vite development server port
-    "http://127.0.0.1:5173", # <-- Allow common loopback address too
-    "http://localhost:8000",
-]
-
-# CORS middleware for frontend
+# CORS configuration
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,  # In production, specify your frontend URL
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:3000",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# ============================================================================
+# UTILITY FUNCTIONS
+# ============================================================================
+
+def determine_time_dimension(start_date: date, end_date: date) -> str:
+    """
+    Determine appropriate time dimension based on date range
+    
+    Args:
+        start_date: Start date of the range
+        end_date: End date of the range
+    
+    Returns:
+        str: 'daily', 'weekly', or 'monthly'
+    """
+    day_diff = (end_date - start_date).days
+    
+    if day_diff <= 7:
+        return 'daily'
+    elif day_diff <= 90:
+        return 'weekly'
+    else:
+        return 'monthly'
+
+def serialize_dates(data: List[Dict]) -> List[Dict]:
+    """Convert date objects to ISO format strings for JSON serialization"""
+    for row in data:
+        for key, value in row.items():
+            if isinstance(value, (date, datetime)):
+                row[key] = value.isoformat()
+    return data
 
 # ============================================================================
 # HEALTH CHECK
@@ -73,463 +94,481 @@ app.add_middleware(
 def root():
     """API root endpoint"""
     return {
-        "message": "Flight Operations API",
-        "version": "1.0.0",
-        "status": "operational"
+        "service": "Flight Operations Dashboard API",
+        "version": "2.0.0",
+        "status": "operational",
+        "endpoints": {
+            "health": "/health",
+            "kpis": "/api/v1/kpis",
+            "total_year": "/api/v1/kpis/total",
+            "specific_period": "/api/v1/kpis/{time_dimension}/{period_index}"
+        }
     }
 
 @app.get("/health")
 def health_check():
-    """Health check endpoint with database connectivity test"""
+    """Health check with database connectivity test"""
     try:
         with engine.connect() as conn:
-            result = conn.execute(text("SELECT 1")).scalar()
+            conn.execute(text("SELECT 1"))
         return {
             "status": "healthy",
             "database": "connected",
             "timestamp": datetime.now().isoformat()
         }
     except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Database connection failed: {str(e)}")
+        raise HTTPException(
+            status_code=503, 
+            detail=f"Database connection failed: {str(e)}"
+        )
 
 # ============================================================================
-# KPIs ENDPOINT (FIXED)
+# EXECUTIVE DASHBOARD ENDPOINTS
 # ============================================================================
 
-@app.get("/api/v1/kpis")
-def get_kpis(
-    # 'time_dimension' defaults to None, but the frontend explicitly sends 'all'
-    time_dimension: Optional[str] = Query(None, description="Filter by time dimension (daily, weekly, monthly)"),
-    limit: int = Query(10, ge=1, le=100, description="Number of records to return")
-):
+@app.get("/api/v1/kpis/total")
+def get_total_year_kpis():
     """
-    Get KPIs (Key Performance Indicators).
+    Get aggregated KPIs for the entire year 2023
     
-    If time_dimension is 'all', it returns the single latest record across all dimensions.
+    Returns:
+        Single aggregated record with all KPIs for the full year
     """
     try:
-        # Start with the base query
-        query_parts = ["SELECT * FROM gold_kpis WHERE 1=1"]
-        params = {}
-        
-        # 1. Handle time_dimension filter and the special 'all' case
-        # The frontend sends time_dimension='all' to get the single latest aggregate KPI.
-        if time_dimension and time_dimension.lower() not in ('all', 'aggregate'):
-            query_parts.append("AND time_dimension = :time_dimension")
-            params['time_dimension'] = time_dimension
-        
-        # 2. Ordering and Limiting (always take the most recent record first)
-        query_parts.append("ORDER BY period_start_date DESC")
-        query_parts.append("LIMIT :limit")
-        params['limit'] = limit # The frontend will request limit=1 for the main KPI cards
-
-        final_query = "\n".join(query_parts)
+        # Aggregate all daily records for 2023
+        query = text("""
+            SELECT 
+                'total' as time_dimension,
+                '2023' as time_period,
+                '2023-01-01'::date as period_start_date,
+                '2023-12-31'::date as period_end_date,
+                SUM(total_flights) as total_flights,
+                COUNT(DISTINCT time_period) as total_periods,
+                SUM(total_cancellations) as total_cancellations,
+                ROUND(AVG(cancellation_rate)::numeric, 2) as cancellation_rate,
+                ROUND(AVG(avg_arrival_delay_min)::numeric, 2) as avg_arrival_delay_min,
+                ROUND(AVG(on_time_pct)::numeric, 2) as on_time_pct,
+                SUM(total_delay_cost_usd) as total_delay_cost_usd,
+                ROUND(AVG(avg_delay_cost_per_flight)::numeric, 2) as avg_delay_cost_per_flight,
+                SUM(total_carrier_delay_min) as total_carrier_delay_min,
+                SUM(total_weather_delay_min) as total_weather_delay_min,
+                SUM(total_nas_delay_min) as total_nas_delay_min,
+                SUM(total_security_delay_min) as total_security_delay_min,
+                SUM(total_last_aircraft_delay_min) as total_last_aircraft_delay_min
+            FROM gold_kpis
+            WHERE time_dimension = 'daily'
+            AND period_start_date >= '2023-01-01'
+            AND period_end_date <= '2023-12-31'
+        """)
         
         with engine.connect() as conn:
-            # Execute the query safely with parameters
-            df = pd.read_sql(text(final_query), conn, params=params)
-        
-        if df.empty:
+            result = conn.execute(query)
+            row = result.fetchone()
+            
+            if not row:
+                raise HTTPException(
+                    status_code=404, 
+                    detail="No data available for 2023"
+                )
+            
+            data = dict(row._mapping)
+            
+            # Serialize dates
+            data['period_start_date'] = data['period_start_date'].isoformat()
+            data['period_end_date'] = data['period_end_date'].isoformat()
+            
             return {
-                "message": "No KPI data available for the specified filter.",
-                "data": []
+                "success": True,
+                "data": data
             }
-        
-        # Convert dates to strings for JSON serialization
-        date_columns = ['period_start_date', 'period_end_date']
-        for col in date_columns:
-            if col in df.columns:
-                df[col] = df[col].astype(str)
-        
-        return {
-            "count": len(df),
-            "time_dimension": time_dimension,
-            "data": df.to_dict('records')
-        }
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching KPIs: {str(e)}")
-
-# ============================================================================
-# AIRPORTS ENDPOINT
-# ============================================================================
-
-@app.get("/api/v1/airports")
-def get_airports(
-    sort_by: str = Query("total_delay_cost_usd", description="Field to sort by"),
-    order: str = Query("desc", description="Sort order (asc/desc)"),
-    limit: int = Query(20, ge=1, le=100, description="Number of airports to return"),
-    hub_category: Optional[str] = Query(None, description="Filter by hub category")
-):
-    """
-    Get airport metrics
-    
-    Returns performance metrics for airports sorted by specified criteria.
-    """
-    try:
-        # Build query
-        query = """
-        SELECT 
-            airport_code,
-            airport_name,
-            city,
-            state,
-            total_flights,
-            avg_dep_delay_min,
-            avg_arr_delay_min,
-            pct_on_time_departures,
-            pct_on_time_arrivals,
-            cancellation_rate,
-            total_delay_cost_usd,
-            hub_centrality_score,
-            delay_rank,
-            volume_rank
-        FROM gold_airport_metrics
-        WHERE 1=1
-        """
-        
-        if hub_category:
-            query += f" AND dep_airport_hub_category = '{hub_category}'"
-        
-        # Validate sort_by to prevent SQL injection
-        valid_sort_fields = [
-            'total_delay_cost_usd', 'total_flights', 'avg_dep_delay_min',
-            'avg_arr_delay_min', 'cancellation_rate', 'delay_rank'
-        ]
-        if sort_by not in valid_sort_fields:
-            sort_by = 'total_delay_cost_usd'
-        
-        sort_order = 'DESC' if order.lower() == 'desc' else 'ASC'
-        query += f" ORDER BY {sort_by} {sort_order} LIMIT {limit}"
-        
-        with engine.connect() as conn:
-            df = pd.read_sql(text(query), conn)
-        
-        if df.empty:
-            return {
-                "message": "No airport data available",
-                "data": []
-            }
-        
-        return {
-            "count": len(df),
-            "sort_by": sort_by,
-            "order": order,
-            "data": df.to_dict('records')
-        }
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching airports: {str(e)}")
-
-# ============================================================================
-# AIRPORT DETAIL ENDPOINT
-# ============================================================================
-
-@app.get("/api/v1/airports/{airport_code}")
-def get_airport_detail(airport_code: str):
-    """
-    Get detailed metrics for a specific airport
-    """
-    try:
-        query = """
-        SELECT * FROM gold_airport_metrics 
-        WHERE airport_code = :airport_code
-        """
-        
-        with engine.connect() as conn:
-            df = pd.read_sql(text(query), conn, params={'airport_code': airport_code.upper()})
-        
-        if df.empty:
-            raise HTTPException(status_code=404, detail=f"Airport {airport_code} not found")
-        
-        return df.to_dict('records')[0]
-        
+            
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching airport detail: {str(e)}")
+        raise HTTPException(
+            status_code=500, 
+            detail=f"Error calculating total year KPIs: {str(e)}"
+        )
 
-# ============================================================================
-# FLIGHTS ENDPOINT (Paginated)
-# ============================================================================
-
-@app.get("/api/v1/flights")
-def get_flights(
-    limit: int = Query(100, ge=1, le=1000, description="Number of flights per page"),
-    offset: int = Query(0, ge=0, description="Pagination offset"),
-    date: Optional[str] = Query(None, description="Filter by flight date (YYYY-MM-DD)"),
-    origin: Optional[str] = Query(None, description="Filter by origin airport code"),
-    destination: Optional[str] = Query(None, description="Filter by destination airport code"),
-    airline: Optional[str] = Query(None, description="Filter by airline"),
-    cancelled_only: bool = Query(False, description="Show only cancelled flights")
+@app.get("/api/v1/kpis/{time_dimension}")
+def get_kpis_by_dimension(
+    time_dimension: str = Path(..., regex="^(daily|weekly|monthly|quarterly)$")
 ):
     """
-    Get flight operations data with pagination and filters
+    Get all KPI records for a specific time dimension
     
-    Returns detailed flight-level data with optional filtering.
+    Args:
+        time_dimension: One of 'daily', 'weekly', 'monthly', or 'quarterly'
+    
+    Returns:
+        List of all records for that time dimension, ordered chronologically
     """
     try:
-        # Build query with filters
-        query = """
-        SELECT 
-            flight_id,
-            flight_date,
-            airline,
-            dep_airport_code,
-            dep_airport_name,
-            arr_airport_code,
-            arr_airport_name,
-            flight_status,
-            was_cancelled,
-            dep_delay_min,
-            arr_delay_min,
-            dep_delay_type,
-            primary_delay_cause,
-            distance_miles,
-            estimated_delay_cost_usd
-        FROM gold_flight_operations
-        WHERE 1=1
-        """
-        
-        params = {}
-        
-        if date:
-            query += " AND flight_date = :date"
-            params['date'] = date
-        
-        if origin:
-            query += " AND dep_airport_code = :origin"
-            params['origin'] = origin.upper()
-        
-        if destination:
-            query += " AND arr_airport_code = :destination"
-            params['destination'] = destination.upper()
-        
-        if airline:
-            query += " AND airline ILIKE :airline"
-            params['airline'] = f"%{airline}%"
-        
-        if cancelled_only:
-            query += " AND was_cancelled = true"
-        
-        query += " ORDER BY flight_date DESC, dep_delay_min DESC"
-        query += f" LIMIT {limit} OFFSET {offset}"
+        query = text("""
+            SELECT * FROM gold_kpis
+            WHERE time_dimension = :time_dimension
+            ORDER BY period_start_date
+        """)
         
         with engine.connect() as conn:
-            df = pd.read_sql(text(query), conn, params=params)
-        
-        # Get total count for pagination
-        count_query = """
-        SELECT COUNT(*) as total 
-        FROM gold_flight_operations 
-        WHERE 1=1
-        """
-        
-        if date:
-            count_query += " AND flight_date = :date"
-        if origin:
-            count_query += " AND dep_airport_code = :origin"
-        if destination:
-            count_query += " AND arr_airport_code = :destination"
-        if airline:
-            count_query += " AND airline ILIKE :airline"
-        if cancelled_only:
-            count_query += " AND was_cancelled = true"
-        
-        with engine.connect() as conn:
-            total_count = pd.read_sql(text(count_query), conn, params=params)['total'][0]
-        
-        # Convert date columns
-        if 'flight_date' in df.columns:
-            df['flight_date'] = df['flight_date'].astype(str)
-        
-        return {
-            "total": int(total_count),
-            "limit": limit,
-            "offset": offset,
-            "count": len(df),
-            "data": df.to_dict('records')
-        }
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching flights: {str(e)}")
-
-# ============================================================================
-# ROUTES ENDPOINT
-# ============================================================================
-
-@app.get("/api/v1/routes")
-def get_routes(
-    limit: int = Query(50, ge=1, le=200, description="Number of routes to return"),
-    sort_by: str = Query("total_flights", description="Sort field"),
-    order: str = Query("desc", description="Sort order")
-):
-    """
-    Get route network metrics
-    
-    Returns performance metrics for flight routes.
-    """
-    try:
-        valid_sort = ['total_flights', 'avg_dep_delay_min', 'cancellation_rate', 'cascade_risk_score']
-        if sort_by not in valid_sort:
-            sort_by = 'total_flights'
-        
-        sort_order = 'DESC' if order.lower() == 'desc' else 'ASC'
-        
-        query = f"""
-        SELECT * FROM gold_airport_network
-        ORDER BY {sort_by} {sort_order}
-        LIMIT {limit}
-        """
-        
-        with engine.connect() as conn:
-            df = pd.read_sql(text(query), conn)
-        
-        return {
-            "count": len(df),
-            "data": df.to_dict('records')
-        }
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching routes: {str(e)}")
-
-# ============================================================================
-# AIRLINE PERFORMANCE ENDPOINT
-# ============================================================================
-
-@app.get("/api/v1/airlines")
-def get_airlines():
-    """
-    Get airline performance metrics
-    
-    Returns comparative performance data for all airlines.
-    """
-    try:
-        query = """
-        SELECT 
-            airline,
-            total_flights,
-            cancellation_rate,
-            avg_dep_delay_min,
-            avg_arr_delay_min,
-            on_time_performance_pct,
-            total_delay_cost_usd,
-            delay_performance_rank,
-            normalized_reliability_index
-        FROM gold_airline_performance
-        ORDER BY normalized_reliability_index DESC
-        """
-        
-        with engine.connect() as conn:
-            df = pd.read_sql(text(query), conn)
-        
-        return {
-            "count": len(df),
-            "data": df.to_dict('records')
-        }
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching airlines: {str(e)}")
-
-# ============================================================================
-# WEATHER ANALYSIS ENDPOINT
-# ============================================================================
-
-@app.get("/api/v1/weather-impact")
-def get_weather_impact(
-    airport_code: Optional[str] = Query(None, description="Filter by airport"),
-    month: Optional[int] = Query(None, ge=1, le=12, description="Filter by month")
-):
-    """
-    Get weather impact analysis
-    
-    Returns weather-related delay patterns and correlations.
-    """
-    try:
-        query = """
-        SELECT 
-            dep_airport_code,
-            us_region,
-            month,
-            weather_condition,
-            total_flights,
-            avg_delay_min,
-            pct_flights_delayed,
-            weather_delay_correlation,
-            us_weather_risk_category
-        FROM gold_weather_impact_analysis
-        WHERE 1=1
-        """
-        
-        params = {}
-        
-        if airport_code:
-            query += " AND dep_airport_code = :airport_code"
-            params['airport_code'] = airport_code.upper()
-        
-        if month:
-            query += " AND month = :month"
-            params['month'] = month
-        
-        query += " ORDER BY avg_delay_min DESC LIMIT 100"
-        
-        with engine.connect() as conn:
-            df = pd.read_sql(text(query), conn, params=params)
-        
-        return {
-            "count": len(df),
-            "data": df.to_dict('records')
-        }
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching weather impact: {str(e)}")
-    
-# ============================================================================
-# MONTHLY METRICS ENDPOINT (Improved)
-# ============================================================================
-
-@app.get("/api/v1/metrics/monthly")
-def get_monthly_metrics():
-    """
-    Get all core performance metrics aggregated by month from the pre-aggregated 
-    gold_temporal_patterns table for efficient dashboard loading.
-    """
-    try:
-        # We select the month aggregation level from gold_temporal_patterns 
-        # which already contains all necessary KPIs and delay attribution shares.
-        query = """
-        SELECT 
-            time_dimension, -- e.g., '2024-01'
-            total_flights,
-            avg_arr_delay_min,
-            on_time_percentage,
-            total_delay_cost_usd,
-            carrier_delay_pct,
-            weather_delay_pct,
-            nas_delay_pct,
-            security_delay_pct,
-            last_aircraft_delay_pct
-        FROM gold_temporal_patterns
-        WHERE time_type = 'month'
-        ORDER BY time_dimension
-        """
-        
-        with engine.connect() as conn:
-            df = pd.read_sql(text(query), conn)
-        
-        if df.empty:
+            result = conn.execute(query, {'time_dimension': time_dimension})
+            data = [dict(row._mapping) for row in result.fetchall()]
+            
+            if not data:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"No data found for time dimension: {time_dimension}"
+                )
+            
+            # Serialize dates
+            data = serialize_dates(data)
+            
             return {
-                "message": "No monthly metrics data available",
-                "data": []
+                "success": True,
+                "time_dimension": time_dimension,
+                "count": len(data),
+                "data": data
             }
+            
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error fetching KPIs: {str(e)}"
+        )
+
+@app.get("/api/v1/kpis/{time_dimension}/{period_index}")
+def get_specific_period_kpi(
+    time_dimension: str = Path(..., regex="^(daily|weekly|monthly|quarterly)$"),
+    period_index: int = Path(..., ge=0, description="Zero-based period index")
+):
+    """
+    Get KPI data for a specific period with comparison to previous period
+    
+    Args:
+        time_dimension: 'daily', 'weekly', 'monthly', or 'quarterly'
+        period_index: Zero-based index (0 = first period, 1 = second, etc.)
+    
+    Returns:
+        Current period data and previous period data (if exists)
+    """
+    try:
+        # Get current period
+        current_query = text("""
+            SELECT * FROM gold_kpis
+            WHERE time_dimension = :time_dimension
+            ORDER BY period_start_date
+            LIMIT 1 OFFSET :offset
+        """)
         
-        return {
-            "count": len(df),
-            "data": df.to_dict('records')
+        with engine.connect() as conn:
+            result = conn.execute(
+                current_query, 
+                {
+                    'time_dimension': time_dimension,
+                    'offset': period_index
+                }
+            )
+            current = result.fetchone()
+            
+            if not current:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Period index {period_index} not found for {time_dimension}"
+                )
+            
+            current_data = dict(current._mapping)
+            
+            # Get previous period if not the first one
+            previous_data = None
+            if period_index > 0:
+                result = conn.execute(
+                    current_query,
+                    {
+                        'time_dimension': time_dimension,
+                        'offset': period_index - 1
+                    }
+                )
+                previous = result.fetchone()
+                if previous:
+                    previous_data = dict(previous._mapping)
+            
+            # Serialize dates
+            current_data = serialize_dates([current_data])[0]
+            if previous_data:
+                previous_data = serialize_dates([previous_data])[0]
+            
+            return {
+                "success": True,
+                "time_dimension": time_dimension,
+                "period_index": period_index,
+                "current": current_data,
+                "previous": previous_data,
+                "has_comparison": previous_data is not None
+            }
+            
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error fetching specific period: {str(e)}"
+        )
+
+@app.get("/api/v1/kpis/range")
+def get_kpis_date_range(
+    start_date: date = Query(..., description="Start date (YYYY-MM-DD)"),
+    end_date: date = Query(..., description="End date (YYYY-MM-DD)")
+):
+    """
+    Get KPIs for a specific date range (auto-determines best time dimension)
+    
+    Args:
+        start_date: Start of the range
+        end_date: End of the range
+    
+    Returns:
+        KPI data at appropriate granularity for the date range
+    """
+    try:
+        if start_date > end_date:
+            raise HTTPException(
+                status_code=400,
+                detail="start_date cannot be after end_date"
+            )
+        
+        # Determine appropriate time dimension
+        time_dimension = determine_time_dimension(start_date, end_date)
+        
+        query = text("""
+            SELECT * FROM gold_kpis
+            WHERE time_dimension = :time_dimension
+            AND period_start_date >= :start_date
+            AND period_end_date <= :end_date
+            ORDER BY period_start_date
+        """)
+        
+        with engine.connect() as conn:
+            result = conn.execute(
+                query,
+                {
+                    'time_dimension': time_dimension,
+                    'start_date': start_date,
+                    'end_date': end_date
+                }
+            )
+            data = [dict(row._mapping) for row in result.fetchall()]
+            
+            # Serialize dates
+            data = serialize_dates(data)
+            
+            return {
+                "success": True,
+                "start_date": start_date.isoformat(),
+                "end_date": end_date.isoformat(),
+                "time_dimension": time_dimension,
+                "count": len(data),
+                "data": data
+            }
+            
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error fetching date range: {str(e)}"
+        )
+
+@app.get("/api/v1/airports/top-delay-cost/{view_mode}/{period_index}")
+def get_top_airports_by_period(view_mode: str, period_index: int):
+    """
+    Get top airports by delay cost for specific time period
+    """
+    try:
+        # Map period index to actual time_period values
+        period_mapping = {
+            'daily': f"2023-{period_index + 1:02d}-{min(period_index + 1, 28):02d}",  # Simplified
+            'weekly': f"2023-W{period_index + 1:02d}",
+            'monthly': f"2023-{period_index + 1:02d}",
+            'quarterly': f"2023-Q{period_index + 1}",
+            'total': 'all-time'
         }
         
+        time_period = period_mapping.get(view_mode, 'all-time')
+        
+        query = text("""
+            SELECT 
+                airport_code,
+                airport_name,
+                city,
+                state,
+                total_flights,
+                avg_dep_delay_min,
+                avg_arr_delay_min,
+                pct_on_time_departures,
+                pct_on_time_arrivals,
+                cancellation_rate,
+                total_delay_cost_usd,
+                avg_delay_cost_per_flight,
+                avg_carrier_delay,
+                avg_weather_delay,
+                avg_nas_delay,
+                avg_security_delay,
+                avg_last_aircraft_delay
+            FROM gold_airport_kpis
+            WHERE time_dimension = :view_mode 
+            AND time_period = :time_period
+            AND total_delay_cost_usd IS NOT NULL
+            ORDER BY total_delay_cost_usd DESC
+            LIMIT 10
+        """)
+        
+        with engine.connect() as conn:
+            result = conn.execute(query, {
+                'view_mode': view_mode,
+                'time_period': time_period
+            })
+            rows = result.fetchall()
+            
+            airports = []
+            for row in rows:
+                airport_data = dict(row._mapping)
+                # Convert numeric types
+                for key, value in airport_data.items():
+                    if hasattr(value, 'isoformat'):
+                        airport_data[key] = value.isoformat()
+                    elif hasattr(value, '__float__'):
+                        try:
+                            airport_data[key] = float(value)
+                        except (TypeError, ValueError):
+                            pass
+                airports.append(airport_data)
+            
+            return {"success": True, "data": airports}
+            
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching monthly metrics: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error fetching period airport data: {str(e)}")
+
+@app.get("/api/v1/airports/top-delay-cost")
+def get_top_airports_total():
+    """
+    Get top airports by total delay cost for entire 2023
+    """
+    try:
+        query = text("""
+            SELECT 
+                airport_code,
+                airport_name,
+                city,
+                state,
+                total_flights,
+                avg_dep_delay_min,
+                avg_arr_delay_min,
+                pct_on_time_departures,
+                pct_on_time_arrivals,
+                cancellation_rate,
+                total_delay_cost_usd,
+                avg_delay_cost_per_flight,
+                avg_carrier_delay,
+                avg_weather_delay,
+                avg_nas_delay,
+                avg_security_delay,
+                avg_last_aircraft_delay
+            FROM gold_airport_kpis
+            WHERE time_dimension = 'total'
+            AND total_delay_cost_usd IS NOT NULL
+            ORDER BY total_delay_cost_usd DESC
+            LIMIT 10
+        """)
+        
+        with engine.connect() as conn:
+            result = conn.execute(query)
+            rows = result.fetchall()
+            
+            airports = []
+            for row in rows:
+                airport_data = dict(row._mapping)
+                # Convert numeric types
+                for key, value in airport_data.items():
+                    if hasattr(value, 'isoformat'):
+                        airport_data[key] = value.isoformat()
+                    elif hasattr(value, '__float__'):
+                        try:
+                            airport_data[key] = float(value)
+                        except (TypeError, ValueError):
+                            pass
+                airports.append(airport_data)
+            
+            return {"success": True, "data": airports}
+            
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching airport data: {str(e)}")
+
+@app.get("/api/v1/metadata")
+def get_metadata():
+    """
+    Get metadata about available data
+    
+    Returns counts and date ranges for each time dimension
+    """
+    try:
+        query = text("""
+            SELECT 
+                time_dimension,
+                COUNT(*) as record_count,
+                MIN(period_start_date) as earliest_date,
+                MAX(period_end_date) as latest_date
+            FROM gold_kpis
+            GROUP BY time_dimension
+            ORDER BY time_dimension
+        """)
+        
+        with engine.connect() as conn:
+            result = conn.execute(query)
+            data = [dict(row._mapping) for row in result.fetchall()]
+            
+            # Serialize dates
+            data = serialize_dates(data)
+            
+            # Calculate max indices (for frontend navigation)
+            max_indices = {}
+            for row in data:
+                dim = row['time_dimension']
+                max_indices[dim] = row['record_count'] - 1  # Zero-based
+            
+            return {
+                "success": True,
+                "dimensions": data,
+                "max_indices": max_indices,
+                "year": 2023
+            }
+            
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error fetching metadata: {str(e)}"
+        )
+
+# ============================================================================
+# ERROR HANDLERS
+# ============================================================================
+
+@app.exception_handler(404)
+async def not_found_handler(request, exc):
+    return {
+        "success": False,
+        "error": "Not Found",
+        "detail": str(exc.detail) if hasattr(exc, 'detail') else "Resource not found"
+    }
+
+@app.exception_handler(500)
+async def internal_error_handler(request, exc):
+    return {
+        "success": False,
+        "error": "Internal Server Error",
+        "detail": "An unexpected error occurred"
+    }
 
 # ============================================================================
 # RUN SERVER
@@ -537,9 +576,19 @@ def get_monthly_metrics():
 
 if __name__ == "__main__":
     import uvicorn
+    
+    print("=" * 70)
+    print("🚀 Flight Operations Dashboard API")
+    print("=" * 70)
+    print(f"📊 Version: 2.0.0")
+    print(f"🌐 Running on: http://localhost:8000")
+    print(f"📖 API Docs: http://localhost:8000/docs")
+    print(f"🔍 Health Check: http://localhost:8000/health")
+    print("=" * 70)
+    
     uvicorn.run(
         app,
         host="0.0.0.0",
         port=8000,
-        reload=True  # Enable auto-reload during development
+        reload=True
     )
