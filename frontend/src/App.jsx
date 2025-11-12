@@ -5,13 +5,188 @@ import PeriodNavigator from './components/PeriodNavigator';
 import KPICard from './components/KPICard';
 import DelayAttributionChart from './components/DelayAttributionChart';
 import TrendChart from './components/TrendChart';
-import TopAirportsByDelayCost from './components/TopAirportsByDelayCost'; // Add this import
+import TopAirportsByDelayCost from './components/TopAirportsByDelayCost';
 import { formatNumber, formatCurrency, calculateChange } from './utils/formatters';
+import { 
+  Trophy, 
+  Map, 
+  CloudRain, 
+  Sigma, 
+  Settings, 
+  PlaneLanding, 
+  DollarSign,
+  BarChart3,
+  Users 
+} from 'lucide-react';
 
 // ============================================================================
 // DIRECT API CONFIGURATION
 // ============================================================================
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+
+// Dashboard Navigation Component
+const DashboardNavigation = ({ activeDashboard, onDashboardChange, isSwitching }) => {
+  const dashboards = [
+    { 
+      id: 'operations', 
+      label: 'Operations', 
+      icon: Trophy, 
+      description: 'High-level KPIs, delay summary & overall performance'
+    },
+    { 
+      id: 'network', 
+      label: 'Network Analysis', 
+      icon: Map, 
+      description: 'Geographic routes, hub centrality & performance'
+    },
+    { 
+      id: 'weather', 
+      label: 'Weather Impact', 
+      icon: CloudRain, 
+      description: 'Correlation between weather conditions and delays'
+    },
+    { 
+      id: 'predictive', 
+      label: 'Predictive Analytics', 
+      icon: Sigma, 
+      description: 'Forecasting flight risk and key delay drivers'
+    },
+    { 
+      id: 'simulation', 
+      label: 'Scenario Simulation', 
+      icon: Settings, 
+      description: 'Interactive "what-if" operational planning'
+    },
+    { 
+      id: 'aircraft', 
+      label: 'Fleet & Airlines', 
+      icon: PlaneLanding, 
+      description: 'Aircraft age analysis and airline partner comparison'
+    },
+    { 
+      id: 'finance', 
+      label: 'Cost & Business', 
+      icon: DollarSign, 
+      description: 'Delay cost breakdown, monthly trend & ROI calculation'
+    }
+  ];
+
+  return (
+    <div className="bg-white/80 backdrop-blur-xl rounded-3xl shadow-soft border border-white/60 p-3 relative">
+      {/* Loading Overlay */}
+      <AnimatePresence>
+        {isSwitching && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="absolute inset-0 bg-white/80 backdrop-blur-sm rounded-3xl z-10 flex items-center justify-center"
+          >
+            <motion.div
+              initial={{ scale: 0.8, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.8, opacity: 0 }}
+              className="flex items-center gap-3 text-slate-600"
+            >
+              <motion.div
+                animate={{ rotate: 360 }}
+                transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
+                className="w-5 h-5 border-2 border-primary-500 border-t-transparent rounded-full"
+              />
+              <span className="font-medium text-sm">Loading Dashboard...</span>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <div className="flex items-center gap-2">
+        {dashboards.map((dashboard) => {
+          const Icon = dashboard.icon;
+          const isActive = activeDashboard === dashboard.id;
+          
+          return (
+            <motion.button
+              key={dashboard.id}
+              onClick={() => onDashboardChange(dashboard.id)}
+              disabled={isSwitching}
+              title={dashboard.description}
+              className={`
+                relative px-5 py-3 rounded-2xl font-semibold text-sm
+                transition-all duration-300 flex items-center gap-3
+                min-w-[120px] justify-center whitespace-nowrap
+                ${isActive 
+                  ? 'text-slate-900 shadow-card bg-white' 
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                }
+                ${isSwitching ? 'opacity-50 cursor-not-allowed' : ''}
+              `}
+              whileHover={isSwitching ? {} : { 
+                scale: isActive ? 1 : 1.02,
+                y: -1
+              }}
+              whileTap={isSwitching ? {} : { scale: 0.98 }}
+            >
+              {isActive && (
+                <motion.div
+                  layoutId="dashboardActive"
+                  className="absolute inset-0 bg-white rounded-2xl border border-slate-200/60 shadow-sm"
+                  transition={{ 
+                    type: "spring", 
+                    bounce: 0.15, 
+                    duration: 0.7 
+                  }}
+                />
+              )}
+              
+              <Icon 
+                className={`w-4 h-4 ${isActive ? 'relative z-10 text-primary-600' : 'text-slate-500'}`}
+                strokeWidth={isActive ? 2.5 : 2}
+              />
+              
+              <span className={`relative z-10 ${isActive ? 'font-bold' : 'font-medium'}`}>
+                {dashboard.label}
+              </span>
+            </motion.button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+// Skeleton Loading Component
+const DashboardSkeleton = () => (
+  <div className="space-y-6">
+    {/* KPI Skeletons */}
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+      {[...Array(4)].map((_, i) => (
+        <motion.div
+          key={i}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: i * 0.1 }}
+          className="bg-white rounded-2xl shadow-soft p-6 space-y-3"
+        >
+          <div className="flex justify-between items-start">
+            <div className="h-4 bg-slate-200 rounded w-1/2"></div>
+            <div className="h-6 bg-slate-200 rounded w-1/4"></div>
+          </div>
+          <div className="h-8 bg-slate-200 rounded w-3/4"></div>
+        </motion.div>
+      ))}
+    </div>
+    
+    {/* Chart Skeletons */}
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      {[...Array(2)].map((_, i) => (
+        <div key={i} className="bg-white rounded-2xl shadow-soft p-6 h-80">
+          <div className="h-6 bg-slate-200 rounded w-1/3 mb-4"></div>
+          <div className="h-full bg-slate-100 rounded-lg"></div>
+        </div>
+      ))}
+    </div>
+  </div>
+);
 
 function App() {
   const [viewMode, setViewMode] = useState('total');
@@ -19,17 +194,36 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   
+  // Dashboard navigation state
+  const [activeDashboard, setActiveDashboard] = useState('operations');
+  const [isSwitching, setIsSwitching] = useState(false);
+  
   // Data state
   const [currentData, setCurrentData] = useState(null);
   const [previousData, setPreviousData] = useState(null);
   const [aggregatedData, setAggregatedData] = useState([]);
-  const [airportData, setAirportData] = useState([]); // Add airport data state
+  const [airportData, setAirportData] = useState([]);
   const [maxIndices, setMaxIndices] = useState({
     daily: 364,
     weekly: 51,
     monthly: 11,
     quarterly: 3
   });
+
+  // ============================================================================
+  // DASHBOARD NAVIGATION HANDLER
+  // ============================================================================
+  const handleDashboardChange = (dashboardId) => {
+    if (dashboardId === activeDashboard) return;
+    
+    setIsSwitching(true);
+    
+    // Small delay to show loading state for smooth UX
+    setTimeout(() => {
+      setActiveDashboard(dashboardId);
+      setIsSwitching(false);
+    }, 400);
+  };
 
   // ============================================================================
   // FETCH METADATA ON MOUNT
@@ -45,7 +239,6 @@ function App() {
         }
       } catch (err) {
         console.error('Error loading metadata:', err);
-        // Continue with defaults
       }
     };
 
@@ -76,62 +269,60 @@ function App() {
   // FETCH DATA WHEN VIEW CHANGES
   // ============================================================================
   useEffect(() => {
-  const loadData = async () => {
-    setLoading(true);
-    setError(null);
+    const loadData = async () => {
+      setLoading(true);
+      setError(null);
 
-    try {
-      if (viewMode === 'total') {
-        // Fetch total year data for all components
-        const [kpisResponse, allResponse, airportsResponse] = await Promise.all([
-          fetch(`${API_BASE_URL}/api/v1/kpis/total`),
-          fetch(`${API_BASE_URL}/api/v1/kpis/daily`),
-          fetch(`${API_BASE_URL}/api/v1/airports/top-delay-cost`)
-        ]);
+      try {
+        if (viewMode === 'total') {
+          const [kpisResponse, allResponse, airportsResponse] = await Promise.all([
+            fetch(`${API_BASE_URL}/api/v1/kpis/total`),
+            fetch(`${API_BASE_URL}/api/v1/kpis/daily`),
+            fetch(`${API_BASE_URL}/api/v1/airports/top-delay-cost`)
+          ]);
 
-        const kpisJson = await kpisResponse.json();
-        const allJson = await allResponse.json();
-        const airportsJson = await airportsResponse.json();
+          const kpisJson = await kpisResponse.json();
+          const allJson = await allResponse.json();
+          const airportsJson = await airportsResponse.json();
 
-        if (!kpisJson.success) {
-          throw new Error(kpisJson.detail || 'Failed to fetch data');
+          if (!kpisJson.success) {
+            throw new Error(kpisJson.detail || 'Failed to fetch data');
+          }
+
+          setCurrentData(kpisJson.data);
+          setPreviousData(null);
+          setAggregatedData(allJson.data || []);
+          setAirportData(airportsJson.data || []);
+        } else {
+          const [periodResponse, allResponse, airportsResponse] = await Promise.all([
+            fetch(`${API_BASE_URL}/api/v1/kpis/${viewMode}/${currentPeriodIndex}`),
+            fetch(`${API_BASE_URL}/api/v1/kpis/${viewMode}`),
+            fetch(`${API_BASE_URL}/api/v1/airports/top-delay-cost/${viewMode}/${currentPeriodIndex}`)
+          ]);
+
+          const periodJson = await periodResponse.json();
+          const allJson = await allResponse.json();
+          const airportsJson = await airportsResponse.json();
+
+          if (!periodJson.success) {
+            throw new Error(periodJson.detail || 'Failed to fetch period data');
+          }
+
+          setCurrentData(periodJson.current);
+          setPreviousData(periodJson.previous);
+          setAggregatedData(allJson.data || []);
+          setAirportData(airportsJson.data || []);
         }
-
-        setCurrentData(kpisJson.data);
-        setPreviousData(null);
-        setAggregatedData(allJson.data || []);
-        setAirportData(airportsJson.data || []);
-      } else {
-        // Fetch period-specific data for all components
-        const [periodResponse, allResponse, airportsResponse] = await Promise.all([
-          fetch(`${API_BASE_URL}/api/v1/kpis/${viewMode}/${currentPeriodIndex}`),
-          fetch(`${API_BASE_URL}/api/v1/kpis/${viewMode}`),
-          fetch(`${API_BASE_URL}/api/v1/airports/top-delay-cost/${viewMode}/${currentPeriodIndex}`)
-        ]);
-
-        const periodJson = await periodResponse.json();
-        const allJson = await allResponse.json();
-        const airportsJson = await airportsResponse.json();
-
-        if (!periodJson.success) {
-          throw new Error(periodJson.detail || 'Failed to fetch period data');
-        }
-
-        setCurrentData(periodJson.current);
-        setPreviousData(periodJson.previous);
-        setAggregatedData(allJson.data || []);
-        setAirportData(airportsJson.data || []);
+      } catch (err) {
+        console.error('Error loading data:', err);
+        setError(err.message || 'Failed to load data');
+      } finally {
+        setLoading(false);
       }
-    } catch (err) {
-      console.error('Error loading data:', err);
-      setError(err.message || 'Failed to load data');
-    } finally {
-      setLoading(false);
-    }
-  };
+    };
 
-  loadData();
-}, [viewMode, currentPeriodIndex]);
+    loadData();
+  }, [viewMode, currentPeriodIndex]);
 
   // ============================================================================
   // CALCULATE KPIs
@@ -176,13 +367,11 @@ function App() {
   // ============================================================================
   const handleViewModeChange = (mode) => {
     setViewMode(mode);
-    setCurrentPeriodIndex(0); // Reset to first period
+    setCurrentPeriodIndex(0);
   };
 
   const handleAirportSelect = (airport) => {
-    // Handle airport drill-down
     console.log('Selected airport:', airport);
-    // You can implement modal, detail view, or navigation here
   };
 
   // ============================================================================
@@ -244,7 +433,7 @@ function App() {
         >
           <div className="space-y-2">
             <h1 className="text-4xl font-bold text-slate-900">
-              Flight Operations Intelligence
+              Flight Operations Dashboard
             </h1>
             <p className="text-slate-600">Comprehensive performance analytics for 2023</p>
           </div>
@@ -260,11 +449,25 @@ function App() {
           </div>
         </motion.div>
 
-        {/* Time Period Selector */}
+        {/* Dashboard Navigation */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.1 }}
+          className="w-full"
+        >
+          <DashboardNavigation 
+            activeDashboard={activeDashboard}
+            onDashboardChange={handleDashboardChange}
+            isSwitching={isSwitching}
+          />
+        </motion.div>
+
+        {/* Time Period Selector */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.2 }}
           className="flex items-center gap-4 flex-wrap"
         >
           <TimePeriodSelector 
@@ -280,59 +483,126 @@ function App() {
           />
         </motion.div>
 
-        {/* KPI Cards */}
+        {/* Main Content Area */}
         <AnimatePresence mode="wait">
-          <motion.div
-            key={`${viewMode}-${currentPeriodIndex}`}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            transition={{ duration: 0.3 }}
-            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6"
-          >
-            {kpis.map((kpi, index) => (
+          {isSwitching ? (
+            // Loading State
+            <motion.div
+              key="dashboard-loading"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="min-h-[400px] flex items-center justify-center"
+            >
               <motion.div
-                key={kpi.label}
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.5, delay: 0.1 * index }}
+                initial={{ scale: 0.9, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                className="text-center space-y-4"
               >
-                <KPICard {...kpi} />
+                <motion.div
+                  animate={{ 
+                    rotate: 360,
+                    scale: [1, 1.1, 1]
+                  }}
+                  transition={{ 
+                    rotate: { duration: 1.5, repeat: Infinity, ease: "linear" },
+                    scale: { duration: 1, repeat: Infinity }
+                  }}
+                  className="w-12 h-12 border-3 border-primary-500 border-t-transparent rounded-full mx-auto"
+                />
+                <div className="space-y-2">
+                  <h3 className="font-semibold text-slate-900">Loading Dashboard</h3>
+                  <p className="text-slate-600 text-sm">Preparing your analytics...</p>
+                </div>
               </motion.div>
-            ))}
-          </motion.div>
-        </AnimatePresence>
+            </motion.div>
+          ) : (
+            // Dashboard Content - Only show Operations dashboard for now
+            <motion.div
+              key={activeDashboard}
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              transition={{ duration: 0.5 }}
+              className="space-y-8"
+            >
+              {activeDashboard === 'operations' && (
+                <>
+                  {/* KPI Cards */}
+                  <AnimatePresence mode="wait">
+                    <motion.div
+                      key={`${viewMode}-${currentPeriodIndex}`}
+                      initial={{ opacity: 0, y: 20 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -20 }}
+                      transition={{ duration: 0.3 }}
+                      className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6"
+                    >
+                      {kpis.map((kpi, index) => (
+                        <motion.div
+                          key={kpi.label}
+                          initial={{ opacity: 0, y: 20 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.5, delay: 0.1 * index }}
+                        >
+                          <KPICard {...kpi} />
+                        </motion.div>
+                      ))}
+                    </motion.div>
+                  </AnimatePresence>
 
-        {/* Trend Chart - Full Width */}
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={`trend-${viewMode}`}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            transition={{ duration: 0.3 }}
-            className="w-full"
-          >
-            <TrendChart data={aggregatedData} viewMode={viewMode} />
-          </motion.div>
-        </AnimatePresence>
+                  {/* Trend Chart - Full Width */}
+                  <AnimatePresence mode="wait">
+                    <motion.div
+                      key={`trend-${viewMode}`}
+                      initial={{ opacity: 0, y: 20 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -20 }}
+                      transition={{ duration: 0.3 }}
+                      className="w-full"
+                    >
+                      <TrendChart data={aggregatedData} viewMode={viewMode} />
+                    </motion.div>
+                  </AnimatePresence>
 
-        {/* Charts Section - Two Columns */}
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={`charts-${viewMode}`}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            transition={{ duration: 0.3 }}
-            className="grid grid-cols-1 lg:grid-cols-2 gap-6"
-          >
-            <DelayAttributionChart data={currentData} />
-            <TopAirportsByDelayCost 
-              data={airportData} 
-              onAirportSelect={handleAirportSelect}
-            />
-          </motion.div>
+                  {/* Charts Section - Two Columns */}
+                  <AnimatePresence mode="wait">
+                    <motion.div
+                      key={`charts-${viewMode}`}
+                      initial={{ opacity: 0, y: 20 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -20 }}
+                      transition={{ duration: 0.3 }}
+                      className="grid grid-cols-1 lg:grid-cols-2 gap-6"
+                    >
+                      <DelayAttributionChart data={currentData} />
+                      <TopAirportsByDelayCost 
+                        data={airportData} 
+                        onAirportSelect={handleAirportSelect}
+                      />
+                    </motion.div>
+                  </AnimatePresence>
+                </>
+              )}
+
+              {/* Placeholder for other dashboards */}
+              {activeDashboard !== 'operations' && (
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  className="bg-white rounded-2xl shadow-card p-12 text-center"
+                >
+                  <div className="text-6xl mb-4">🚧</div>
+                  <h3 className="text-2xl font-bold text-slate-900 mb-2">
+                    {activeDashboard.charAt(0).toUpperCase() + activeDashboard.slice(1)} Dashboard
+                  </h3>
+                  <p className="text-slate-600">
+                    This dashboard is under development. Currently viewing Operations data.
+                  </p>
+                </motion.div>
+              )}
+            </motion.div>
+          )}
         </AnimatePresence>
 
       </div>
