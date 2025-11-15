@@ -4,17 +4,16 @@ import { Calendar, TrendingUp, BarChart3, PieChart } from 'lucide-react';
 
 const TimePeriodSelector = ({ selected, onChange }) => {
   const periods = [
-    { id: 'total', label: 'Total', icon: PieChart, description: 'Full Year 2023' },
-    { id: 'quarterly', label: 'Quarterly', icon: Calendar, description: '4 Quarters' },
-    { id: 'monthly', label: 'Monthly', icon: Calendar, description: '12 Months' },
-    { id: 'weekly', label: 'Weekly', icon: TrendingUp, description: '52 Weeks' },
-    { id: 'daily', label: 'Daily', icon: BarChart3, description: '365 Days' }
+    { id: 'total', label: 'Total', description: 'Full Year 2023' },
+    { id: 'quarterly', label: 'Quarterly', description: '4 Quarters' },
+    { id: 'monthly', label: 'Monthly', description: '12 Months' },
+    { id: 'weekly', label: 'Weekly', description: '52 Weeks' },
+    { id: 'daily', label: 'Daily', description: '365 Days' }
   ];
 
   return (
-    <div className="bg-white rounded-2xl shadow-soft p-2 inline-flex gap-1">
+    <div className="bg-white/80 backdrop-blur-sm rounded-2xl shadow-soft border border-slate-200/60 p-2 inline-flex gap-1">
       {periods.map((period) => {
-        const Icon = period.icon;
         const isSelected = selected === period.id;
         
         return (
@@ -22,27 +21,17 @@ const TimePeriodSelector = ({ selected, onChange }) => {
             key={period.id}
             onClick={() => onChange(period.id)}
             className={`
-              relative px-6 py-3 rounded-xl font-medium text-sm
-              transition-all duration-200 flex items-center gap-2
+              relative px-4 py-2.5 rounded-xl font-medium text-sm
+              transition-all duration-200 min-w-20 justify-center
               ${isSelected 
-                ? 'text-slate-900'  // Changed from 'text-white' to 'text-slate-900'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                ? 'text-primary-700 bg-white shadow-sm border border-primary-200/80 font-semibold' 
+                : 'text-slate-600 hover:text-slate-700 hover:bg-white/50 border border-transparent font-medium'
               }
             `}
-            whileHover={{ scale: isSelected ? 1 : 1.02 }}
+            whileHover={{ scale: 1.02, y: -1 }}
             whileTap={{ scale: 0.98 }}
           >
-            {isSelected && (
-              <motion.div
-                layoutId="activeTab"
-                className="absolute inset-0 bg-primary-100 rounded-xl border border-primary-200"
-                transition={{ type: "spring", bounce: 0.2, duration: 0.6 }}
-              />
-            )}
-            <Icon className={`w-4 h-4 ${isSelected ? 'relative z-10' : ''}`} />
-            <span className={isSelected ? 'relative z-10' : ''}>
-              {period.label}
-            </span>
+            {period.label}
           </motion.button>
         );
       })}

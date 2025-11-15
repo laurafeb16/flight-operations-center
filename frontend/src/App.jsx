@@ -6,6 +6,8 @@ import KPICard from './components/KPICard';
 import DelayAttributionChart from './components/DelayAttributionChart';
 import TrendChart from './components/TrendChart';
 import TopAirportsByDelayCost from './components/TopAirportsByDelayCost';
+import NetworkDashboard from './components/NetworkDashboard';
+import WeatherImpactDashboard from './components/WeatherImpactDashboard';
 import { formatNumber, formatCurrency, calculateChange } from './utils/formatters';
 import { 
   Trophy, 
@@ -75,7 +77,7 @@ const dashboards = [
 // Dashboard Navigation Component
 const DashboardNavigation = ({ activeDashboard, onDashboardChange, isSwitching, dashboards }) => {
   return (
-    <div className="bg-white/80 backdrop-blur-xl rounded-3xl shadow-soft border border-white/60 p-3 relative">
+    <div className="bg-white/80 backdrop-blur-xl rounded-3xl shadow-soft border border-white/60 p-3 relative w-full">
       {/* Loading Overlay */}
       <AnimatePresence>
         {isSwitching && (
@@ -102,7 +104,7 @@ const DashboardNavigation = ({ activeDashboard, onDashboardChange, isSwitching, 
         )}
       </AnimatePresence>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-1 w-full">
         {dashboards.map((dashboard) => {
           const Icon = dashboard.icon;
           const isActive = activeDashboard === dashboard.id;
@@ -115,8 +117,8 @@ const DashboardNavigation = ({ activeDashboard, onDashboardChange, isSwitching, 
               title={dashboard.description}
               className={`
                 relative px-5 py-3 rounded-2xl font-semibold text-sm
-                transition-all duration-300 flex items-center gap-3
-                min-w-[120px] justify-center whitespace-nowrap
+                transition-all duration-300 flex items-center justify-center
+                flex-1 min-w-0 whitespace-nowrap
                 ${isActive 
                   ? 'text-slate-900 shadow-card bg-white' 
                   : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
@@ -140,12 +142,6 @@ const DashboardNavigation = ({ activeDashboard, onDashboardChange, isSwitching, 
                   }}
                 />
               )}
-              
-              <Icon 
-                className={`w-4 h-4 ${isActive ? 'relative z-10 text-primary-600' : 'text-slate-500'}`}
-                strokeWidth={isActive ? 2.5 : 2}
-              />
-              
               <span className={`relative z-10 ${isActive ? 'font-bold' : 'font-medium'}`}>
                 {dashboard.label}
               </span>
@@ -592,8 +588,16 @@ function App() {
                 </>
               )}
 
+              {activeDashboard === 'network' && (
+                <NetworkDashboard />
+              )}
+
+              {activeDashboard === 'weather' && (
+                <WeatherImpactDashboard />
+              )}
+
               {/* Placeholder for other dashboards */}
-              {activeDashboard !== 'operations' && (
+              {!['operations', 'network', 'weather'].includes(activeDashboard) && (
                 <motion.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}

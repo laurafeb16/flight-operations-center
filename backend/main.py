@@ -1,9 +1,5 @@
-"""
-Flight Operations Dashboard API - Optimized Version
-Focused endpoints for the Executive Dashboard only
-"""
-
 from fastapi import FastAPI, HTTPException, Query, Path
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import create_engine, text
 from typing import Optional, Dict, List
@@ -11,6 +7,9 @@ from datetime import date, datetime
 from dotenv import load_dotenv
 import decimal
 import os
+import json
+from scipy.stats import pearsonr
+import numpy as np
 
 # ============================================================================
 # CONFIGURATION
@@ -504,6 +503,570 @@ def get_top_airports_total():
             
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error fetching airport data: {str(e)}")
+    
+@app.get("/api/v1/network/hubs")
+def get_top_hubs(limit: int = Query(10)):
+    """
+    Get top hub airports by centrality
+    """
+    try:
+        query = text("""
+            SELECT
+                airport_code,
+                airport_name,
+                city,
+                state,
+                connection_capacity,
+                hub_centrality_score,  
+                delay_rank,
+                total_flights,
+                avg_arr_delay_min
+            FROM gold_airport_metrics
+            ORDER BY hub_centrality_score DESC  
+            LIMIT :limit
+        """)
+
+        with engine.connect() as conn:
+            result = conn.execute(query, {'limit': limit})  # ← Pass parameter!
+            rows = result.fetchall()
+            
+            hubs = []
+            for row in rows:
+                hub_data = dict(row._mapping)
+                # Your type conversion is good!
+                for key, value in hub_data.items():
+                    if hasattr(value, 'isoformat'):
+                        hub_data[key] = value.isoformat()
+                    elif hasattr(value, '__float__'):
+                        try:
+                            hub_data[key] = float(value)
+                        except (TypeError, ValueError):
+                            pass
+                hubs.append(hub_data)
+            
+            return {"success": True, "data": hubs}
+    
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching hub data: {str(e)}")
+
+@app.get("/api/v1/network/routes/top-delayed")
+def get_top_delayed_routes(limit: int = Query(20)):
+    """
+    Get most delayed routes
+    """
+    try:
+        query = text("""
+            SELECT
+                route_id,
+                origin_airport,
+                destination_airport,
+                total_flights,
+                distance_miles,
+                avg_dep_delay_min,
+                avg_arr_delay_min,
+                weather_delay_contribution,
+                on_time_percentage,
+                route_category,  
+                most_common_airline
+            FROM gold_airport_network
+            WHERE avg_arr_delay_min IS NOT NULL 
+            ORDER BY avg_arr_delay_min DESC 
+            LIMIT :limit
+        """)
+
+        with engine.connect() as conn:
+            result = conn.execute(query, {'limit': limit})
+            rows = result.fetchall()
+            
+            routes_delay = []
+            for row in rows:
+                route_data = dict(row._mapping)
+                # Convert numeric types
+                for key, value in route_data.items():
+                    if hasattr(value, 'isoformat'):
+                        route_data[key] = value.isoformat()
+                    elif hasattr(value, '__float__'):
+                        try:
+                            route_data[key] = float(value)
+                        except (TypeError, ValueError):
+                            pass
+                routes_delay.append(route_data)
+            
+            return {"success": True, "data": routes_delay}
+    
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching route delay data: {str(e)}")
+    
+@app.get("/api/v1/network/airports")
+def get_network_airports():
+    """
+    Get all airports with coordinates and metrics for map visualization
+    """
+    try:
+        query = text("""
+            SELECT
+                airport_code,
+                airport_name,
+                latitude,
+                longitude,
+                total_flights,
+                city,
+                state,
+                connection_capacity,
+                hub_centrality_score,  
+                delay_rank,
+                avg_arr_delay_min,
+                pct_on_time_arrivals
+            FROM gold_airport_metrics
+            WHERE latitude IS NOT NULL 
+            AND longitude IS NOT NULL  
+        """)
+
+        with engine.connect() as conn:
+            result = conn.execute(query)
+            rows = result.fetchall()
+            
+            airports = []
+            for row in rows:
+                airport_data = dict(row._mapping)
+                # Your type conversion is good!
+                for key, value in airport_data.items():
+                    if hasattr(value, 'isoformat'):
+                        airport_data[key] = value.isoformat()
+                    elif hasattr(value, '__float__'):
+                        try:
+                            airport_data[key] = float(value)
+                        except (TypeError, ValueError):
+                            pass
+                airports.append(airport_data)
+            
+            return {"success": True, "data": airports}
+    
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching network airports: {str(e)}")
+
+@app.get("/api/v1/network/routes")
+def get_network_routes(airline: str = Query(None)):
+    """
+    Get route data for arc visualization
+    """
+    try:
+        # Start with base query
+        query_str = """
+            SELECT
+                route_id,
+                origin_airport,
+                destination_airport,
+                route_category,  
+                total_flights,
+                distance_miles,
+                avg_dep_delay_min,
+                avg_arr_delay_min,
+                weather_delay_contribution,
+                on_time_percentage,
+                most_common_airline
+            FROM gold_airport_network
+            WHERE 1=1
+        """
+        
+        params = {}
+        
+        # Add airline filter if provided
+        if airline:
+            query_str += " AND most_common_airline = :airline"
+            params['airline'] = airline
+            
+        # Limit to top routes by volume for performance
+        query_str += " ORDER BY total_flights DESC LIMIT 200"
+        
+        query = text(query_str)
+
+        with engine.connect() as conn:
+            result = conn.execute(query, params)
+            rows = result.fetchall()
+            
+            routes = []
+            for row in rows:
+                route_data = dict(row._mapping)
+                # Convert numeric types
+                for key, value in route_data.items():
+                    if hasattr(value, 'isoformat'):
+                        route_data[key] = value.isoformat()
+                    elif hasattr(value, '__float__'):
+                        try:
+                            route_data[key] = float(value)
+                        except (TypeError, ValueError):
+                            pass
+                routes.append(route_data)
+            
+            return {"success": True, "data": routes}
+    
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching network routes: {str(e)}")
+    
+# ============================================================================
+# WEATHER IMPACT ANALYSIS ENDPOINTS
+# ============================================================================
+
+@app.get("/api/v1/weather/correlation")
+def get_weather_correlation(
+    weather_metric: str = Query("prcp", description="Weather metric: prcp, wspd, or snow"),
+    airport_code: str = Query(None, description="Filter by specific airport"),
+    region: str = Query(None, description="Filter by region")  # ADD THIS PARAMETER
+):
+    try:
+        metric_mapping = {
+            "prcp": "avg_prcp", 
+            "wspd": "avg_wspd",
+            "snow": "avg_snow"
+        }
+        
+        db_metric = metric_mapping.get(weather_metric, "avg_prcp")
+        
+        if db_metric not in ["avg_prcp", "avg_wspd", "avg_snow"]:
+            raise HTTPException(status_code=400, detail=f"Invalid weather metric: {weather_metric}")
+        
+        # Build query
+        base_query = """
+            WITH scatter_data AS (
+                SELECT 
+                    dep_airport_code as airport_code,
+                    airport_name,
+                    city,
+                    state,
+                    region,
+                    month,
+                    season,
+                    total_flights,
+                    ROUND({metric}::numeric, 2) as weather_value,  
+                    ROUND(avg_delay_min::numeric, 2) as avg_delay   
+                FROM gold_weather_correlation
+                WHERE {metric} IS NOT NULL 
+                AND avg_delay_min IS NOT NULL
+                AND total_flights > 10
+        """.format(metric=db_metric)
+
+        # Add snow threshold filter
+        if weather_metric == "snow":
+            base_query += " AND avg_snow > 5"  # Only months with at least 5mm snow
+
+        params = {}
+        if airport_code:
+            base_query += " AND dep_airport_code = :airport_code"
+            params['airport_code'] = airport_code
+
+        if region:
+            base_query += " AND region = :region"
+            params['region'] = region
+            
+        full_query = base_query + """
+            ),
+            correlation_calc AS (
+                SELECT 
+                    CORR(weather_value, avg_delay) as correlation,
+                    COUNT(*) as sample_size
+                FROM scatter_data
+            )
+            SELECT 
+                sd.*,
+                cc.correlation,
+                cc.sample_size
+            FROM scatter_data sd
+            CROSS JOIN correlation_calc cc
+            ORDER BY sd.total_flights DESC 
+            LIMIT 1000
+        """
+        
+        query = text(full_query)
+
+        with engine.connect() as conn:
+            result = conn.execute(query, params)
+            rows = result.fetchall()
+            
+            if not rows:
+                return {
+                    "success": True, 
+                    "data": [],
+                    "correlation": 0,
+                    "sample_size": 0
+                }
+            
+            data = []
+            correlation = 0
+            sample_size = 0
+            
+            for i, row in enumerate(rows):
+                row_data = dict(row._mapping)
+                
+                if i == 0:
+                    correlation = float(row_data.get('correlation', 0)) if row_data.get('correlation') is not None else 0
+                    sample_size = int(row_data.get('sample_size', 0))
+                
+                clean_data = {k: v for k, v in row_data.items() if k not in ['correlation', 'sample_size']}
+                data.append(clean_data)
+            
+            return {
+                "success": True, 
+                "data": data,
+                "correlation": round(correlation, 3),
+                "sample_size": sample_size
+            }
+            
+    except Exception as e:
+        print(f"Error in weather correlation endpoint: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+@app.get("/api/v1/weather/sensitivity")
+def get_weather_sensitivity(
+    airport_code: str = Query(None, description="Filter by specific airport"),
+    min_flights: int = Query(100, description="Minimum flights for reliability"),
+    limit: int = Query(50, description="Number of airports to return")
+):
+    """
+    Get weather sensitivity data - top condition per airport or all conditions for specific airport
+    """
+    try:
+        if airport_code:
+            # Specific airport: show all conditions aggregated by month
+            query = text("""
+                SELECT 
+                    w.dep_airport_code as airport_code,
+                    a.airport_name,
+                    a.city,
+                    a.state,
+                    w.us_region,
+                    w.weather_condition,
+                    
+                    -- Averages across months
+                    AVG(w.avg_delay_min) as avg_delay_min,
+                    AVG(w.avg_abs_delay_min) as avg_abs_delay_min,
+                    AVG(w.airport_delay_multiplier) as airport_delay_multiplier,
+                    AVG(w.regional_delay_multiplier) as regional_delay_multiplier,
+                    SUM(w.total_flights) as total_flights,
+                    AVG(w.weather_impact_score) as weather_impact_score,
+                    
+                    -- Most common risk category
+                    MODE() WITHIN GROUP (ORDER BY w.us_weather_risk_category) as us_weather_risk_category,
+                    
+                    -- Average sensitivities
+                    AVG(w.prcp_sensitivity_min_per_mm) as prcp_sensitivity_min_per_mm,
+                    AVG(w.wind_sensitivity_min_per_kmh) as wind_sensitivity_min_per_kmh,
+                    AVG(w.snow_sensitivity_min_per_mm) as snow_sensitivity_min_per_mm,
+                    
+                    -- Data confidence
+                    CASE 
+                        WHEN SUM(w.total_flights) >= 1000 THEN 'High'
+                        WHEN SUM(w.total_flights) >= 500 THEN 'Medium' 
+                        ELSE 'Low'
+                    END as data_confidence_score
+
+                FROM gold_weather_impact_analysis w
+                LEFT JOIN gold_airport_metrics a ON w.dep_airport_code = a.airport_code
+                WHERE w.dep_airport_code = :airport_code
+                AND w.weather_condition != 'Clear'
+                AND w.airport_delay_multiplier IS NOT NULL
+                GROUP BY w.dep_airport_code, a.airport_name, a.city, a.state, w.us_region, w.weather_condition
+                HAVING SUM(w.total_flights) >= :min_flights
+                ORDER BY AVG(w.weather_impact_score) DESC, SUM(w.total_flights) DESC
+            """)
+            params = {'airport_code': airport_code, 'min_flights': min_flights}
+        else:
+            # General view: top condition per airport
+            query = text("""
+                WITH ranked_conditions AS (
+                    SELECT 
+                        w.dep_airport_code,
+                        w.weather_condition,
+                        w.us_region,
+                        AVG(w.avg_delay_min) as avg_delay_min,
+                        AVG(w.avg_abs_delay_min) as avg_abs_delay_min,
+                        AVG(w.airport_delay_multiplier) as airport_delay_multiplier,
+                        AVG(w.regional_delay_multiplier) as regional_delay_multiplier,
+                        AVG(w.weather_impact_score) as weather_impact_score,
+                        MODE() WITHIN GROUP (ORDER BY w.us_weather_risk_category) as us_weather_risk_category,
+                        SUM(w.total_flights) as total_flights,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY w.dep_airport_code 
+                            ORDER BY AVG(w.weather_impact_score) DESC
+                        ) as rank
+                    FROM gold_weather_impact_analysis w
+                    WHERE w.weather_condition != 'Clear'
+                    AND w.airport_delay_multiplier IS NOT NULL
+                    GROUP BY w.dep_airport_code, w.weather_condition, w.us_region
+                    HAVING SUM(w.total_flights) >= :min_flights
+                )
+                SELECT 
+                    rc.dep_airport_code as airport_code,
+                    a.airport_name,
+                    a.city,
+                    a.state,
+                    rc.us_region,
+                    rc.weather_condition,
+                    rc.avg_delay_min,
+                    rc.avg_abs_delay_min,
+                    rc.airport_delay_multiplier,
+                    rc.regional_delay_multiplier,
+                    rc.weather_impact_score,
+                    rc.us_weather_risk_category,
+                    rc.total_flights
+                FROM ranked_conditions rc
+                LEFT JOIN gold_airport_metrics a ON rc.dep_airport_code = a.airport_code
+                WHERE rc.rank = 1
+                ORDER BY rc.weather_impact_score DESC, rc.total_flights DESC
+                LIMIT :limit
+            """)
+            params = {'min_flights': min_flights, 'limit': limit}
+
+        with engine.connect() as conn:
+            result = conn.execute(query, params)
+            rows = result.fetchall()
+            
+            data = []
+            for row in rows:
+                row_data = dict(row._mapping)
+                # Convert numeric types
+                for key, value in row_data.items():
+                    if hasattr(value, 'isoformat'):
+                        row_data[key] = value.isoformat()
+                    elif hasattr(value, '__float__'):
+                        try:
+                            row_data[key] = float(value)
+                        except (TypeError, ValueError):
+                            pass
+                data.append(row_data)
+            
+            return {
+                "success": True, 
+                "data": data,
+                "view_type": "airport_detail" if airport_code else "top_conditions"
+            }
+            
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching weather sensitivity: {str(e)}")
+
+@app.get("/api/v1/weather/seasonal-patterns")
+def get_seasonal_patterns(
+    airport_code: str = Query(None, description="Filter by specific airport"),
+    region: str = Query(None, description="Filter by US region")
+):
+    """
+    Get seasonal weather patterns for heatmap
+    """
+    try:
+        query_str = """
+            SELECT 
+                w.dep_airport_code as airport_code,
+                a.airport_name,
+                a.city,
+                a.state,
+                w.month,
+                w.weather_condition,
+                w.avg_delay_min,
+                w.total_flights,
+                w.regional_delay_multiplier,
+                w.airport_delay_multiplier,
+                w.us_region
+            FROM gold_weather_impact_analysis w
+            LEFT JOIN gold_airport_metrics a ON w.dep_airport_code = a.airport_code
+            WHERE w.month IS NOT NULL 
+            AND w.weather_condition IS NOT NULL
+            AND w.avg_delay_min IS NOT NULL
+        """
+        
+        params = {}
+        
+        if airport_code:
+            query_str += " AND w.dep_airport_code = :airport_code"
+            params['airport_code'] = airport_code
+            
+        if region:
+            query_str += " AND w.us_region = :region"
+            params['region'] = region
+            
+        query_str += " ORDER BY w.month, w.weather_condition"
+        
+        query = text(query_str)
+
+        with engine.connect() as conn:
+            result = conn.execute(query, params)
+            rows = result.fetchall()
+            
+            data = []
+            for row in rows:
+                row_data = dict(row._mapping)
+                # Convert numeric types
+                for key, value in row_data.items():
+                    if hasattr(value, 'isoformat'):
+                        row_data[key] = value.isoformat()
+                    elif hasattr(value, '__float__'):
+                        try:
+                            row_data[key] = float(value)
+                        except (TypeError, ValueError):
+                            pass
+                data.append(row_data)
+            
+            return {"success": True, "data": data}
+            
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching seasonal patterns: {str(e)}")
+
+@app.get("/api/v1/weather/airports")
+def get_weather_airports():
+    """
+    Get list of airports available for weather analysis
+    """
+    try:
+        query = text("""
+            SELECT DISTINCT
+                w.dep_airport_code as airport_code,
+                a.airport_name,
+                a.city,
+                a.state,
+                w.us_region
+            FROM gold_weather_impact_analysis w
+            LEFT JOIN gold_airport_metrics a ON w.dep_airport_code = a.airport_code
+            WHERE a.airport_name IS NOT NULL
+            ORDER BY a.airport_name
+        """)
+
+        with engine.connect() as conn:
+            result = conn.execute(query)
+            rows = result.fetchall()
+            
+            airports = []
+            for row in rows:
+                airport_data = dict(row._mapping)
+                airports.append(airport_data)
+            
+            return {"success": True, "data": airports}
+            
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching weather airports: {str(e)}")
+
+@app.get("/api/v1/weather/regions")
+def get_weather_regions():
+    """
+    Get list of US regions available for weather analysis
+    """
+    try:
+        query = text("""
+            SELECT DISTINCT
+                us_region
+            FROM gold_weather_impact_analysis
+            WHERE us_region IS NOT NULL
+            ORDER BY us_region
+        """)
+
+        with engine.connect() as conn:
+            result = conn.execute(query)
+            rows = result.fetchall()
+            
+            regions = [row[0] for row in rows]
+            
+            return {"success": True, "data": regions}
+            
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching weather regions: {str(e)}")
 
 @app.get("/api/v1/metadata")
 def get_metadata():

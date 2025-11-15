@@ -148,21 +148,14 @@ const TopAirportsByDelayCost = ({ data, onAirportSelect }) => {
               <th className="text-left py-3 px-4 text-sm font-medium text-slate-700">
                 Rank
               </th>
-              <th 
-                className="text-left py-3 px-4 text-sm font-medium text-slate-700 cursor-pointer hover:bg-slate-50 transition-colors"
-                onClick={() => handleSort('airport_name')}
-              >
-                <div className="flex items-center gap-2">
-                  Airport
-                  <SortIcon field="airport_name" />
-                </div>
+              <th className="text-left py-3 px-4 text-sm font-medium text-slate-700">
+                Airport
               </th>
               <th 
                 className="text-left py-3 px-4 text-sm font-medium text-slate-700 cursor-pointer hover:bg-slate-50 transition-colors"
                 onClick={() => handleSort('total_delay_cost_usd')}
               >
                 <div className="flex items-center gap-2">
-                  <DollarSign className="w-4 h-4" />
                   Delay Cost
                   <SortIcon field="total_delay_cost_usd" />
                 </div>
@@ -172,7 +165,6 @@ const TopAirportsByDelayCost = ({ data, onAirportSelect }) => {
                 onClick={() => handleSort('avg_arr_delay_min')}
               >
                 <div className="flex items-center gap-2">
-                  <Clock className="w-4 h-4" />
                   Avg Delay
                   <SortIcon field="avg_arr_delay_min" />
                 </div>
@@ -182,7 +174,6 @@ const TopAirportsByDelayCost = ({ data, onAirportSelect }) => {
                 onClick={() => handleSort('pct_on_time_arrivals')}
               >
                 <div className="flex items-center gap-2">
-                  <TrendingUp className="w-4 h-4" />
                   On-Time %
                   <SortIcon field="pct_on_time_arrivals" />
                 </div>
