@@ -5,3 +5,7 @@ uvicorn
 python-dotenv
 numpy
 psycopg2-binary
+xgboost 
+lightgbm 
+scikit-learn
+joblib

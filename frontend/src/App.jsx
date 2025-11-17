@@ -8,6 +8,7 @@ import TrendChart from './components/TrendChart';
 import TopAirportsByDelayCost from './components/TopAirportsByDelayCost';
 import NetworkDashboard from './components/NetworkDashboard';
 import WeatherImpactDashboard from './components/WeatherImpactDashboard';
+import WeatherSimulationDashboard from './components/WeatherSimulationDashboard';
 import { formatNumber, formatCurrency, calculateChange } from './utils/formatters';
 import { 
   Trophy, 
@@ -596,8 +597,12 @@ function App() {
                 <WeatherImpactDashboard />
               )}
 
+              {activeDashboard === 'simulation' && (
+                <WeatherSimulationDashboard />
+              )}
+
               {/* Placeholder for other dashboards */}
-              {!['operations', 'network', 'weather'].includes(activeDashboard) && (
+              {!['operations', 'network', 'weather', 'simulation'].includes(activeDashboard) && (
                 <motion.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}

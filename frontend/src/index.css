@@ -26,6 +26,14 @@ html {
   height: 8px;
 }
 
+.flex-1 {
+  flex: 1 1 0%;
+}
+
+.min-h-0 {
+  min-height: 0;
+}
+
 ::-webkit-scrollbar-track {
   background-color: #f1f5f9; /* slate-100 */
 }
@@ -37,4 +45,25 @@ html {
 
 ::-webkit-scrollbar-thumb:hover {
   background-color: #64748b; /* slate-500 */
+}
+
+.slider::-webkit-slider-thumb {
+  appearance: none;
+  height: 20px;
+  width: 20px;
+  border-radius: 50%;
+  background: #007AFF;
+  cursor: pointer;
+  border: 2px solid white;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+}
+
+.slider::-moz-range-thumb {
+  height: 20px;
+  width: 20px;
+  border-radius: 50%;
+  background: #007AFF;
+  cursor: pointer;
+  border: 2px solid white;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.2);
 }

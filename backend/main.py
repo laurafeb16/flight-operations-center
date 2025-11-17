@@ -1068,6 +1068,491 @@ def get_weather_regions():
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error fetching weather regions: {str(e)}")
 
+# ============================================================================
+# SIMULATION ENDPOINTS
+# ============================================================================
+
+@app.post("/api/v1/simulations/weather")
+def run_weather_simulation(simulation_params: dict):
+    """
+    Weather Disruption Simulator - Using time categories instead of hours
+    """
+    try:
+        airport_code = simulation_params.get('airport_code')
+        precipitation = simulation_params.get('precipitation', 0)
+        wind_speed = simulation_params.get('wind_speed', 0)
+        snow_depth = simulation_params.get('snow_depth', 0)
+        
+        # 1. Get weather sensitivity for the airport
+        sensitivity_query = text("""
+            SELECT 
+                prcp_sensitivity_min_per_mm,
+                wind_sensitivity_min_per_kmh, 
+                snow_sensitivity_min_per_mm,
+                airport_baseline_delay,
+                regional_delay_multiplier,
+                data_confidence_score,
+                most_common_time_category
+            FROM gold_weather_impact_analysis
+            WHERE dep_airport_code = :airport_code
+            AND weather_condition != 'Clear'
+            ORDER BY total_flights DESC
+            LIMIT 1
+        """)
+        
+        with engine.connect() as conn:
+            sensitivity_result = conn.execute(
+                sensitivity_query, 
+                {'airport_code': airport_code}
+            )
+            sensitivity_data = sensitivity_result.fetchone()
+            
+            if not sensitivity_data:
+                raise HTTPException(404, "No weather sensitivity data for this airport")
+            
+            sensitivity = dict(sensitivity_data._mapping)
+            
+            # FIX: Handle None values in sensitivity coefficients
+            prcp_coef = sensitivity.get('prcp_sensitivity_min_per_mm') or 0
+            wind_coef = sensitivity.get('wind_sensitivity_min_per_kmh') or 0
+            snow_coef = sensitivity.get('snow_sensitivity_min_per_mm') or 0
+            
+            # 2. Calculate delay impact using sensitivity coefficients
+            delay_impact = (
+                precipitation * prcp_coef +
+                wind_speed * wind_coef +
+                snow_depth * snow_coef
+            )
+            
+            baseline_delay = sensitivity.get('airport_baseline_delay', 15) or 15
+            projected_delay = baseline_delay + delay_impact
+            
+            # 3. Get routes from this airport (direct flights only - no connections)
+            routes_query = text("""
+                SELECT 
+                    route_id,
+                    origin_airport,
+                    destination_airport, 
+                    total_flights,
+                    avg_arr_delay_min as current_avg_delay,
+                    :projected_delay as projected_delay,
+                    weather_delay_contribution,
+                    cascade_risk_score,
+                    avg_flights_per_day,
+                    -- Estimate passengers based on aircraft model from flight operations
+                    (SELECT AVG(estimated_passengers) 
+                     FROM gold_flight_operations 
+                     WHERE dep_airport_code = origin_airport 
+                     AND arr_airport_code = destination_airport
+                     LIMIT 1000) as estimated_passengers_per_flight
+                FROM gold_airport_network  
+                WHERE origin_airport = :airport_code
+                ORDER BY total_flights DESC
+                LIMIT 100
+            """)
+            
+            routes_result = conn.execute(
+                routes_query,
+                {
+                    'airport_code': airport_code,
+                    'projected_delay': projected_delay
+                }
+            )
+            affected_routes = [dict(row._mapping) for row in routes_result.fetchall()]
+            
+            # 4. Calculate total impact
+            total_flights_affected = sum(route['total_flights'] for route in affected_routes)
+            
+            # Use average passengers where available, fallback to 150
+            total_passengers_affected = 0
+            for route in affected_routes:
+                passengers = route.get('estimated_passengers_per_flight', 150)
+                if passengers is None:
+                    passengers = 150
+                total_passengers_affected += route['total_flights'] * passengers
+                
+            total_delay_minutes = total_flights_affected * delay_impact
+            estimated_cost = total_delay_minutes * 50  # $50 per delay minute
+            
+            return {
+                "success": True,
+                "simulation_type": "weather",
+                "parameters": simulation_params,
+                "impact_summary": {
+                    "flights_affected": total_flights_affected,
+                    "passengers_affected": int(total_passengers_affected),
+                    "total_delay_minutes": int(total_delay_minutes),
+                    "estimated_cost_usd": int(estimated_cost),
+                    "avg_delay_increase": round(delay_impact, 1),
+                    "projected_avg_delay": round(projected_delay, 1),
+                    "most_affected_time": sensitivity.get('most_common_time_category', 'Unknown')
+                },
+                "affected_routes": affected_routes,
+                "sensitivity_coefficients": {
+                    "precipitation": sensitivity.get('prcp_sensitivity_min_per_mm'),
+                    "wind_speed": sensitivity.get('wind_sensitivity_min_per_kmh'),
+                    "snow": sensitivity.get('snow_sensitivity_min_per_mm')
+                }
+            }
+            
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"Weather simulation error: {str(e)}")
+
+@app.post("/api/v1/simulations/fleet-reallocation")
+def run_fleet_reallocation(simulation_params: dict):
+    """
+    Fleet Reallocation Simulator - Using aircraft age and route data
+    """
+    try:
+        grounding_percent = simulation_params.get('grounding_percent', 10)
+        criteria = simulation_params.get('criteria', 'oldest_first')
+        optimization_goal = simulation_params.get('optimization_goal', 'minimize_pax_impact')
+        
+        with engine.connect() as conn:
+            # 1. Get aircraft to ground based on criteria
+            if criteria == 'oldest_first':
+                aircraft_query = text("""
+                    SELECT DISTINCT tail_number, aircraft_age, aircraft_model
+                    FROM gold_flight_operations 
+                    WHERE aircraft_age IS NOT NULL
+                    AND tail_number IS NOT NULL
+                    ORDER BY aircraft_age DESC
+                    LIMIT :limit
+                """)
+                
+                count_result = conn.execute(text("""
+                    SELECT COUNT(DISTINCT tail_number) as total_aircraft
+                    FROM gold_flight_operations 
+                    WHERE tail_number IS NOT NULL
+                """))
+                total_aircraft = count_result.fetchone()[0] or 1000
+                aircraft_limit = max(1, int(total_aircraft * grounding_percent / 100))
+                
+                aircraft_result = conn.execute(
+                    aircraft_query,
+                    {'limit': aircraft_limit}
+                )
+                grounded_aircraft = [dict(row._mapping) for row in aircraft_result.fetchall()]
+            
+            # FIX: Handle empty aircraft list
+            if not grounded_aircraft:
+                return {
+                    "success": True,
+                    "simulation_type": "fleet_reallocation", 
+                    "parameters": simulation_params,
+                    "impact_summary": {
+                        "flights_cancelled": 0,
+                        "passengers_affected": 0,
+                        "grounded_aircraft_count": 0,
+                        "revenue_loss_estimate": 0,
+                        "average_aircraft_age_grounded": 0
+                    },
+                    "cancellation_recommendations": [],
+                    "grounded_aircraft": []
+                }
+            
+            # 2. Find routes operated by these aircraft
+            # FIX: Use proper parameter binding for IN clause
+            tail_numbers = [ac['tail_number'] for ac in grounded_aircraft]
+            placeholders = ', '.join([f':tail_{i}' for i in range(len(tail_numbers))])
+            
+            routes_query = text(f"""
+                SELECT 
+                    f.dep_airport_code as origin_airport,
+                    f.arr_airport_code as destination_airport,
+                    COUNT(*) as flights_affected,
+                    AVG(f.estimated_passengers) as avg_passengers,
+                    AVG(f.distance_miles) as avg_distance,
+                    f.airline,
+                    (SELECT avg_arr_delay_min 
+                     FROM gold_airport_network 
+                     WHERE origin_airport = f.dep_airport_code 
+                     AND destination_airport = f.arr_airport_code
+                     LIMIT 1) as route_avg_delay
+                FROM gold_flight_operations f
+                WHERE f.tail_number IN ({placeholders})
+                GROUP BY f.dep_airport_code, f.arr_airport_code, f.airline
+                HAVING COUNT(*) > 0
+            """)
+            
+            # Create parameters dict
+            params = {f'tail_{i}': tail_num for i, tail_num in enumerate(tail_numbers)}
+            routes_result = conn.execute(routes_query, params)
+            affected_routes = [dict(row._mapping) for row in routes_result.fetchall()]
+            
+            # 3. Apply optimization logic
+            if optimization_goal == 'minimize_pax_impact':
+                # Cancel routes with fewest passengers first
+                affected_routes.sort(key=lambda x: x.get('avg_passengers', 0) or 0)
+            elif optimization_goal == 'max_revenue':
+                # Cancel shorter, less frequent routes first (proxy for revenue)
+                affected_routes.sort(key=lambda x: x.get('avg_distance', 0) or 0)
+            else:  # minimize_cost or default
+                # Cancel most delayed routes first
+                affected_routes.sort(key=lambda x: x.get('route_avg_delay', 0) or 0, reverse=True)
+                
+            # 4. Calculate impact
+            total_flights_cancelled = sum(route['flights_affected'] for route in affected_routes)
+            total_passengers_affected = sum(
+                route['flights_affected'] * (route.get('avg_passengers', 0) or 150) 
+                for route in affected_routes
+            )
+            
+            return {
+                "success": True,
+                "simulation_type": "fleet_reallocation", 
+                "parameters": simulation_params,
+                "impact_summary": {
+                    "flights_cancelled": total_flights_cancelled,
+                    "passengers_affected": int(total_passengers_affected),
+                    "grounded_aircraft_count": len(grounded_aircraft),
+                    "revenue_loss_estimate": int(total_passengers_affected * 200),  # $200 avg fare
+                    "average_aircraft_age_grounded": sum(ac['aircraft_age'] for ac in grounded_aircraft) / len(grounded_aircraft) if grounded_aircraft else 0
+                },
+                "cancellation_recommendations": affected_routes[:50],  # Top 50 only
+                "grounded_aircraft": grounded_aircraft
+            }
+            
+    except Exception as e:
+        raise HTTPException(500, f"Fleet reallocation error: {str(e)}")
+
+@app.post("/api/v1/simulations/schedule-optimization")  
+def run_schedule_optimization(simulation_params: dict):
+    """
+    Schedule Optimization Simulator - Using time categories
+    """
+    try:
+        origin_airport = simulation_params.get('origin_airport')
+        destination_airport = simulation_params.get('destination_airport')
+        time_shift = simulation_params.get('time_shift', 0)
+        
+        if not origin_airport or not destination_airport:
+            raise HTTPException(400, "Both origin_airport and destination_airport are required")
+        
+        with engine.connect() as conn:
+            time_performance_query = text("""
+                SELECT 
+                    dep_time_category,
+                    COUNT(*) as total_flights,
+                    AVG(arr_delay_min) as avg_delay,
+                    AVG(dep_delay_min) as avg_dep_delay,
+                    AVG(estimated_passengers) as avg_passengers,
+                    SUM(CASE WHEN arr_delay_min > 15 THEN 1 ELSE 0 END) * 100.0 / COUNT(*) as pct_delayed
+                FROM gold_flight_operations
+                WHERE dep_airport_code = :origin_airport
+                AND arr_airport_code = :destination_airport
+                AND dep_time_category IS NOT NULL
+                GROUP BY dep_time_category, dep_time_category_numeric
+                ORDER BY dep_time_category_numeric
+            """)
+            
+            time_result = conn.execute(
+                time_performance_query, 
+                {
+                    'origin_airport': origin_airport, 
+                    'destination_airport': destination_airport
+                }
+            )
+            time_performance = [dict(row._mapping) for row in time_result.fetchall()]
+            
+            if not time_performance:
+                raise HTTPException(404, "No performance data for this route")
+                
+            # Map time categories to numeric values for shifting
+            time_category_order = ['Morning', 'Afternoon', 'Evening', 'Night']
+            current_category = time_performance[0]['dep_time_category']
+            
+            # Find the busiest time category for this route
+            busiest_category = max(time_performance, key=lambda x: float(x['total_flights']))
+            current_category = busiest_category['dep_time_category']
+            current_performance = busiest_category
+            
+            # SMART RECOMMENDATION LOGIC
+            def get_recommended_shift(current_category, time_performance):
+                categories = ['Morning', 'Afternoon', 'Evening', 'Night']
+                current_idx = categories.index(current_category)
+                
+                current_delay = float(next((cat['avg_delay'] for cat in time_performance if cat['dep_time_category'] == current_category), 0))
+                current_flights = float(next((cat['total_flights'] for cat in time_performance if cat['dep_time_category'] == current_category), 0))
+                
+                # EXPLICITLY check each category
+                viable_options = []
+                
+                for cat in time_performance:
+                    if cat['dep_time_category'] == current_category:
+                        continue
+                        
+                    cat_delay = float(cat['avg_delay'])
+                    cat_flights = float(cat['total_flights'])
+                    meets_volume = cat_flights >= (current_flights * 0.3)
+                    is_better = cat_delay < current_delay
+                    
+                    if is_better and meets_volume:
+                        viable_options.append(cat)
+                
+                print(f"DEBUG: Current: {current_category} ({current_delay}min, {current_flights} flights)")
+                for cat in time_performance:
+                    cat_delay = float(cat['avg_delay'])
+                    cat_flights = float(cat['total_flights'])
+                    meets_volume = cat_flights >= (current_flights * 0.3)
+                    is_better = cat_delay < current_delay
+                    print(f"DEBUG: {cat['dep_time_category']} - Delay: {cat_delay}min, Flights: {cat_flights}, Better: {is_better}, MeetsVolume: {meets_volume}")
+                
+                if not viable_options:
+                    return 0, current_category
+                
+                best_category = min(viable_options, key=lambda x: float(x['avg_delay']))
+                best_idx = categories.index(best_category['dep_time_category'])
+                recommended_shift = best_idx - current_idx
+                
+                return recommended_shift, best_category['dep_time_category']
+            
+            # If no specific time_shift provided, use smart recommendation
+            smart_shift = 0
+            smart_category = current_category
+            if time_shift == 0:
+                smart_shift, smart_category = get_recommended_shift(current_category, time_performance)
+                time_shift = smart_shift
+                proposed_category = smart_category
+            else:
+                # Use the manual shift provided by user
+                current_index = time_category_order.index(current_category) if current_category in time_category_order else 0
+                proposed_index = max(0, min(3, current_index + time_shift))
+                proposed_category = time_category_order[proposed_index]
+            
+            # Find performance for proposed category
+            proposed_performance = next(
+                (item for item in time_performance if item['dep_time_category'] == proposed_category),
+                current_performance
+            )
+            
+            # Convert all values to float for calculations
+            current_delay = float(current_performance.get('avg_delay') or 0)
+            proposed_delay = float(proposed_performance.get('avg_delay') or 0)
+            time_savings = current_delay - proposed_delay
+            
+            avg_passengers = float(current_performance.get('avg_passengers', 150) or 150)
+            flights_per_day = float(current_performance.get('total_flights', 1) or 1) / 365
+            
+            cost_savings_per_flight = time_savings * avg_passengers * 50.0
+            
+            # Improvement percentage calculation
+            if current_delay > 0 and time_savings > 0:
+                improvement_pct = (time_savings / current_delay * 100)
+            elif current_delay < 0 and time_savings > 0:
+                improvement_pct = (abs(time_savings) / abs(current_delay) * 100)
+            else:
+                improvement_pct = 0
+            
+            # Add recommendation metadata
+            recommendation_metadata = {}
+            if time_shift == smart_shift and time_shift != 0:
+                recommendation_metadata = {
+                    "recommendation_type": "auto_generated",
+                    "reason": f"Moving from {current_category} to {proposed_category} reduces delays by {abs(time_savings):.1f} minutes"
+                }
+            elif time_shift == 0:
+                recommendation_metadata = {
+                    "recommendation_type": "no_change_recommended",
+                    "reason": f"Current {current_category} schedule is optimal"
+                }
+            else:
+                recommendation_metadata = {
+                    "recommendation_type": "user_specified",
+                    "user_shift": time_shift
+                }
+            
+            # CALCULATE ROUTE INSIGHTS
+            best_overall = min(time_performance, key=lambda x: float(x['avg_delay']))
+            worst_overall = max(time_performance, key=lambda x: float(x['avg_delay']))
+
+            # Calculate delay variation (range)
+            delays = [float(cat['avg_delay']) for cat in time_performance]
+            delay_range = max(delays) - min(delays)
+
+            # Determine delay variation level
+            if delay_range > 20:
+                delay_variation = "Very High"
+            elif delay_range > 10:
+                delay_variation = "High" 
+            elif delay_range > 5:
+                delay_variation = "Medium"
+            else:
+                delay_variation = "Low"
+
+            # IMPROVED: Better optimization opportunity calculation
+            current_flights = float(current_performance.get('total_flights', 0))
+            best_viable = min([cat for cat in time_performance if float(cat['total_flights']) >= current_flights * 0.3], 
+                            key=lambda x: float(x['avg_delay']))
+            best_viable_improvement = current_delay - float(best_viable['avg_delay'])
+
+            if best_viable_improvement > 10:
+                optimization_opportunity = "High"
+            elif best_viable_improvement > 5:
+                optimization_opportunity = "Medium" 
+            elif best_viable_improvement > 2:
+                optimization_opportunity = "Low"
+            else:
+                optimization_opportunity = "Minimal"
+
+            route_insights = {
+                "best_overall_category": best_overall['dep_time_category'],
+                "best_viable_category": best_viable['dep_time_category'],
+                "worst_category": worst_overall['dep_time_category'],
+                "delay_variation": delay_variation,
+                "delay_range_minutes": round(delay_range, 1),
+                "optimization_opportunity": optimization_opportunity,
+                "best_possible_delay": round(float(best_overall['avg_delay']), 1),
+                "best_viable_delay": round(float(best_viable['avg_delay']), 1),
+                "current_delay": round(current_delay, 1),
+                "max_viable_improvement": round(best_viable_improvement, 1)
+            }
+            
+            return {
+                "success": True,
+                "simulation_type": "schedule_optimization",
+                "parameters": simulation_params,
+                "current_schedule": {
+                    "time_category": current_category,
+                    "avg_delay": round(current_delay, 1),
+                    "pct_delayed": round(float(current_performance.get('pct_delayed', 0) or 0), 1),
+                    "total_flights": int(current_performance.get('total_flights', 0) or 0)
+                },
+                "recommended_schedule": {
+                    "time_category": proposed_category,
+                    "avg_delay": round(proposed_delay, 1),
+                    "pct_delayed": round(float(proposed_performance.get('pct_delayed', 0) or 0), 1),
+                    "total_flights": int(proposed_performance.get('total_flights', 0) or 0)
+                },
+                "savings_analysis": {
+                    "delay_reduction_minutes": round(time_savings, 1),
+                    "cost_savings_per_flight": round(cost_savings_per_flight, 2),
+                    "estimated_annual_savings": round(cost_savings_per_flight * flights_per_day * 365.0, 2),
+                    "improvement_percentage": round(improvement_pct, 1)
+                },
+                "recommendation_metadata": recommendation_metadata,
+                "route_insights": route_insights,
+                "all_time_performance": [
+                    {
+                        **item,
+                        "avg_delay": float(item.get('avg_delay') or 0),
+                        "avg_passengers": float(item.get('avg_passengers') or 150),
+                        "pct_delayed": float(item.get('pct_delayed') or 0)
+                    }
+                    for item in time_performance
+                ]
+            }
+            
+    except Exception as e:
+        raise HTTPException(500, f"Schedule optimization error: {str(e)}")
+
+
+# ============================================================================
+# METADATA ENDPOINT
+# ============================================================================
+
 @app.get("/api/v1/metadata")
 def get_metadata():
     """
