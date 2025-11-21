@@ -324,110 +324,7 @@ const FinancialMetrics = ({ totalData }) => {
   );
 };
 
-// ROI Calculator Component
-const ROICalculator = ({ totalData }) => {
-  const [delayReduction, setDelayReduction] = useState(10);
-  const [investment, setInvestment] = useState(2.1);
 
-  if (!totalData) return null;
-
-  // Calculate ROI based on inputs
-  const avgDelay = totalData.avg_arrival_delay_min || 15;
-  const totalFlights = totalData.total_flights || 1000000;
-  const costPerMinute = totalData.avg_delay_cost_per_flight / avgDelay || 75;
-  
-  const annualSavings = delayReduction * costPerMinute * totalFlights;
-  const roi = ((annualSavings - investment * 1000000) / (investment * 1000000)) * 100;
-  const paybackMonths = (investment * 1000000) / annualSavings * 12;
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: 0.2 }}
-      className="bg-white rounded-2xl p-6 shadow-card h-full"
-    >
-      <div className="flex items-center gap-3 mb-6">
-        <div>
-          <h3 className="text-lg font-semibold text-slate-900">ROI Calculator</h3>
-          <p className="text-sm text-slate-600">Estimate savings from delay reduction</p>
-        </div>
-      </div>
-
-      <div className="space-y-6">
-        {/* Delay Reduction Slider */}
-        <div>
-          <label className="block text-sm font-medium text-slate-700 mb-3">
-            Reduce average delay by: <span className="text-primary-600 font-semibold">{delayReduction} minutes</span>
-          </label>
-          <input
-            type="range"
-            min="1"
-            max="30"
-            step="1"
-            value={delayReduction}
-            onChange={(e) => setDelayReduction(parseInt(e.target.value))}
-            className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer slider"
-          />
-          <div className="flex justify-between text-xs text-slate-500 mt-1">
-            <span>1 min</span>
-            <span>15 min</span>
-            <span>30 min</span>
-          </div>
-        </div>
-
-        {/* Investment Input */}
-        <div>
-          <label className="block text-sm font-medium text-slate-700 mb-2">
-            Investment Required
-          </label>
-          <input
-            type="number"
-            value={investment}
-            onChange={(e) => setInvestment(parseFloat(e.target.value) || 0)}
-            step="0.1"
-            min="0"
-            className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-          />
-          <p className="text-xs text-slate-500 mt-1">In millions ($M)</p>
-        </div>
-
-        {/* Results */}
-        <div className="space-y-4 p-4 bg-slate-50 rounded-xl border border-slate-200">
-          <div className="flex justify-between items-center">
-            <span className="text-sm text-slate-600">Projected Annual Savings:</span>
-            <span className="text-lg font-bold text-green-600">{formatCurrency(annualSavings)}</span>
-          </div>
-          
-          <div className="flex justify-between items-center">
-            <span className="text-sm text-slate-600">ROI:</span>
-            <span className={`text-lg font-bold ${roi >= 0 ? 'text-green-600' : 'text-rose-600'}`}>
-              {roi.toFixed(0)}%
-            </span>
-          </div>
-          
-          <div className="flex justify-between items-center">
-            <span className="text-sm text-slate-600">Payback Period:</span>
-            <span className="text-lg font-bold text-slate-900">{paybackMonths.toFixed(1)} months</span>
-          </div>
-        </div>
-
-        {/* Recommendation */}
-        <div className={`p-3 rounded-lg border text-center ${
-          roi > 100 
-            ? 'bg-green-50 border-green-200 text-green-700' 
-            : roi > 50 
-            ? 'bg-blue-50 border-blue-200 text-blue-700'
-            : 'bg-amber-50 border-amber-200 text-amber-700'
-        }`}>
-          <p className="text-sm font-medium">
-            {roi > 100 ? 'Strong investment case' : roi > 50 ? 'Good investment potential' : 'Evaluate carefully'}
-          </p>
-        </div>
-      </div>
-    </motion.div>
-  );
-};
 
 // Cost by Airport Component
 const CostByAirport = ({ topAirports }) => {
@@ -737,14 +634,10 @@ const CostBusinessImpactDashboard = () => {
         {/* Main Content Grid */}
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
           {/* Waterfall Chart */}
-          <div className="xl:col-span-2">
+          <div className="xl:col-span-3">
             <CostWaterfallChart totalData={totalData} />
           </div>
-          
-          {/* ROI Calculator */}
-          <div className="xl:col-span-1">
-            <ROICalculator totalData={totalData} />
-          </div>
+        
         </div>
 
         {/* Bottom Charts Grid */}
