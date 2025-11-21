@@ -1,4 +1,3 @@
-```markdown
 # Flight Operations Center — Predictive Simulation Platform
 
 A predictive simulation platform for airline operations built on 2023 flight data. This repository implements a medallion-style ETL pipeline (bronze → silver → gold), data quality and quarantine, feature engineering, ML training for delay & cancellation prediction, and a FastAPI backend to serve analytics and model-powered endpoints. The repository also includes a frontend (React / Vite or React Create App) for dashboarding and interacting with the API.
