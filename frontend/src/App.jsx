@@ -9,6 +9,8 @@ import TopAirportsByDelayCost from './components/TopAirportsByDelayCost';
 import NetworkDashboard from './components/NetworkDashboard';
 import WeatherImpactDashboard from './components/WeatherImpactDashboard';
 import WeatherSimulationDashboard from './components/WeatherSimulationDashboard';
+import AirlineAircraftDashboard from './components/AirlineAircraftDashboard';
+import CostBusinessImpactDashboard from './components/CostBusinessImpactDashboard';
 import { formatNumber, formatCurrency, calculateChange } from './utils/formatters';
 import { 
   Trophy, 
@@ -601,8 +603,16 @@ function App() {
                 <WeatherSimulationDashboard />
               )}
 
+              {activeDashboard === 'aircraft' && (
+                <AirlineAircraftDashboard />
+              )}
+
+              {activeDashboard === 'finance' && (
+                <CostBusinessImpactDashboard />
+              )}
+
               {/* Placeholder for other dashboards */}
-              {!['operations', 'network', 'weather', 'simulation'].includes(activeDashboard) && (
+              {!['operations', 'network', 'weather', 'simulation', 'aircraft', 'finance'].includes(activeDashboard) && (
                 <motion.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}

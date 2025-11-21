@@ -1599,6 +1599,300 @@ def get_metadata():
         )
 
 # ============================================================================
+# AIRLINE PERFORMANCE ENDPOINTS
+# ============================================================================
+@app.get("/api/v1/airlines/performance")
+def get_airline_performance(
+    sort_by: str = Query("reliability_index", description="Sort by: reliability_index, delay_performance_rank, cost_efficiency_rank, on_time_performance_pct"),
+    limit: int = Query(20, description="Number of airlines to return")
+):
+    """
+    Get comprehensive airline performance metrics
+    
+    Returns:
+        List of airlines with performance, fleet, and cost data
+    """
+    try:
+        # Map sort parameters to database columns
+        sort_mapping = {
+            "reliability_index": "normalized_reliability_index DESC",
+            "delay_performance_rank": "delay_performance_rank ASC",
+            "cost_efficiency_rank": "cost_efficiency_rank ASC",
+            "on_time_performance_pct": "on_time_performance_pct DESC",
+            "total_flights": "total_flights DESC"
+        }
+        
+        order_by = sort_mapping.get(sort_by, "normalized_reliability_index DESC")
+        
+        query = text(f"""
+            SELECT 
+                airline,
+                total_flights,
+                total_cancelled,
+                cancellation_rate,
+                avg_dep_delay_min,
+                avg_arr_delay_min,
+                on_time_performance_pct,
+                avg_carrier_delay,
+                avg_weather_delay,
+                avg_nas_delay,
+                avg_security_delay,
+                avg_last_aircraft_delay,
+                carrier_delay_share,
+                weather_delay_share,
+                avg_aircraft_age,
+                total_aircraft_in_fleet,
+                most_common_manufacturer,
+                most_common_model,
+                avg_route_distance,
+                num_destinations,
+                unique_routes,
+                total_delay_cost_usd,
+                avg_delay_cost_per_flight,
+                delay_performance_rank,
+                cost_efficiency_rank,
+                normalized_reliability_index
+            FROM gold_airline_performance
+            WHERE total_flights > 100
+            ORDER BY {order_by}
+            LIMIT :limit
+        """)
+        
+        with engine.connect() as conn:
+            result = conn.execute(query, {'limit': limit})
+            rows = result.fetchall()
+            
+            airlines = []
+            for row in rows:
+                airline_data = dict(row._mapping)
+                # Convert numeric types
+                for key, value in airline_data.items():
+                    if hasattr(value, 'isoformat'):
+                        airline_data[key] = value.isoformat()
+                    elif hasattr(value, '__float__'):
+                        try:
+                            airline_data[key] = float(value)
+                        except (TypeError, ValueError):
+                            pass
+                airlines.append(airline_data)
+            
+            return {
+                "success": True, 
+                "data": airlines,
+                "count": len(airlines)
+            }
+            
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, 
+            detail=f"Error fetching airline performance: {str(e)}"
+        )
+
+@app.get("/api/v1/airlines/{airline_code}")
+def get_airline_detail(
+    airline_code: str = Path(..., description="Airline code (e.g., AA, DL, UA)")
+):
+    """
+    Get detailed performance metrics for a specific airline
+    """
+    try:
+        query = text("""
+            SELECT 
+                airline,
+                total_flights,
+                total_cancelled,
+                cancellation_rate,
+                avg_dep_delay_min,
+                avg_arr_delay_min,
+                on_time_performance_pct,
+                avg_carrier_delay,
+                avg_weather_delay,
+                avg_nas_delay,
+                avg_security_delay,
+                avg_last_aircraft_delay,
+                carrier_delay_share,
+                weather_delay_share,
+                avg_aircraft_age,
+                total_aircraft_in_fleet,
+                most_common_manufacturer,
+                most_common_model,
+                avg_route_distance,
+                num_destinations,
+                unique_routes,
+                total_delay_cost_usd,
+                avg_delay_cost_per_flight,
+                delay_performance_rank,
+                cost_efficiency_rank,
+                normalized_reliability_index
+            FROM gold_airline_performance
+            WHERE airline = :airline_code
+        """)
+        
+        with engine.connect() as conn:
+            result = conn.execute(query, {'airline_code': airline_code})
+            row = result.fetchone()
+            
+            if not row:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Airline {airline_code} not found"
+                )
+            
+            airline_data = dict(row._mapping)
+            # Convert numeric types
+            for key, value in airline_data.items():
+                if hasattr(value, 'isoformat'):
+                    airline_data[key] = value.isoformat()
+                elif hasattr(value, '__float__'):
+                    try:
+                        airline_data[key] = float(value)
+                    except (TypeError, ValueError):
+                        pass
+            
+            return {
+                "success": True,
+                "data": airline_data
+            }
+            
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error fetching airline detail: {str(e)}"
+        )
+
+@app.get("/api/v1/airlines/fleet/age-analysis")
+def get_fleet_age_analysis():
+    """
+    Get aircraft age analysis across all airlines
+    
+    Returns aggregated data showing relationship between aircraft age and performance
+    """
+    try:
+        query = text("""
+            SELECT 
+                airline,
+                most_common_manufacturer as manufacturer,
+                most_common_model as model,
+                avg_aircraft_age as age,
+                avg_arr_delay_min as delay,
+                total_flights as flights,
+                on_time_performance_pct,
+                total_aircraft_in_fleet as fleet_size
+            FROM gold_airline_performance
+            WHERE avg_aircraft_age IS NOT NULL
+            AND total_flights > 100
+            ORDER BY avg_aircraft_age DESC
+        """)
+        
+        with engine.connect() as conn:
+            result = conn.execute(query)
+            rows = result.fetchall()
+            
+            data = []
+            for row in rows:
+                row_data = dict(row._mapping)
+                # Convert numeric types
+                for key, value in row_data.items():
+                    if hasattr(value, '__float__'):
+                        try:
+                            row_data[key] = float(value)
+                        except (TypeError, ValueError):
+                            pass
+                data.append(row_data)
+            
+            return {
+                "success": True,
+                "data": data,
+                "count": len(data)
+            }
+            
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error fetching fleet age analysis: {str(e)}"
+        )
+
+@app.get("/api/v1/airlines/fleet/composition")
+def get_fleet_composition(
+    airline: str = Query(None, description="Filter by specific airline"),
+    min_aircraft: int = Query(1, description="Minimum aircraft count to include")
+):
+    """
+    Get detailed fleet composition by airline showing all aircraft families
+    Uses gold_fleet_composition table for accurate multi-model fleet data
+    """
+    try:
+        query_str = """
+            SELECT 
+                airline,
+                aircraft_model,
+                aircraft_manufacturer,
+                aircraft_family,
+                aircraft_count,
+                total_flights,
+                avg_age,
+                avg_delay,
+                pct_of_airline_fleet,
+                rank_in_airline
+            FROM gold_fleet_composition
+            WHERE aircraft_count >= :min_aircraft
+        """
+        
+        params = {'min_aircraft': min_aircraft}
+        
+        if airline:
+            query_str += " AND airline = :airline"
+            params['airline'] = airline
+        
+        query_str += " ORDER BY airline, aircraft_count DESC"
+        
+        query = text(query_str)
+        
+        with engine.connect() as conn:
+            result = conn.execute(query, params)
+            rows = result.fetchall()
+            
+            composition = []
+            for row in rows:
+                row_data = dict(row._mapping)
+                
+                # Convert numeric types
+                for key, value in row_data.items():
+                    if hasattr(value, '__float__'):
+                        try:
+                            row_data[key] = float(value)
+                        except (TypeError, ValueError):
+                            pass
+                
+                # Simplify for frontend
+                composition_data = {
+                    'airline': row_data['airline'],
+                    'aircraft_family': row_data['aircraft_family'],
+                    'aircraft_model': row_data['aircraft_model'],
+                    'manufacturer': row_data['aircraft_manufacturer'],
+                    'count': int(row_data['aircraft_count']),
+                    'total_flights': int(row_data['total_flights']),
+                    'avg_age': round(row_data['avg_age'], 1),
+                    'pct_of_fleet': round(row_data['pct_of_airline_fleet'], 1)
+                }
+                
+                composition.append(composition_data)
+            
+            return {
+                "success": True,
+                "data": composition,
+                "count": len(composition)
+            }
+            
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error fetching fleet composition: {str(e)}"
+        )
+
+# ============================================================================
 # ERROR HANDLERS
 # ============================================================================
 

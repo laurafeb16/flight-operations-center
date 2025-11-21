@@ -3,10 +3,16 @@ import { motion } from 'framer-motion';
 import DeckGL from '@deck.gl/react';
 import { Map } from 'react-map-gl/maplibre';
 import { ArcLayer, ScatterplotLayer } from '@deck.gl/layers';
-import { MAPBOX_STYLES } from '../config/map-styles';
 
 const WeatherMap = ({ simulationData, selectedAirport }) => {
   const mapRef = useRef();
+
+  // Remove the MAPBOX_STYLES import and define MapLibre styles directly
+  const MAP_STYLES = {
+    light: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json', // Free CartoDB style
+    dark: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+    satellite: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json'
+  };
 
   const getAirportData = () => {
     if (!simulationData || !selectedAirport) return [];
@@ -83,8 +89,8 @@ const WeatherMap = ({ simulationData, selectedAirport }) => {
       >
         <Map
           ref={mapRef}
-          mapStyle={MAPBOX_STYLES.light}
-          mapboxAccessToken={import.meta.env.VITE_MAPBOX_TOKEN || import.meta.env.REACT_APP_MAPBOX_TOKEN}
+          mapStyle={MAP_STYLES.light}
+          // Remove the mapboxAccessToken prop entirely
         />
       </DeckGL>
       
