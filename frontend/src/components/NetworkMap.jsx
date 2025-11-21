@@ -52,7 +52,7 @@ const NetworkMap = ({ airports, routes, selectedAirport, onAirportSelect }) => {
     };
   }, [isFullScreen]);
 
-  // Smart route filtering with Apple's "progressive disclosure" philosophy
+  // Smart route filtering 
   const filteredRoutes = useMemo(() => {
     if (!routes.length) return [];
     
@@ -63,7 +63,7 @@ const NetworkMap = ({ airports, routes, selectedAirport, onAirportSelect }) => {
     return simpleRoutes;
   }, [routes]);
 
-  // Airport layer with refined Apple styling
+  // Airport layer 
   const airportLayer = useMemo(() => {
     if (!airports.length) return null;
 
@@ -104,7 +104,7 @@ const NetworkMap = ({ airports, routes, selectedAirport, onAirportSelect }) => {
     });
   }, [airports, selectedAirport, onAirportSelect, viewState.zoom]);
 
-  // Route layer with subtle Apple aesthetics
+  // Route layer 
   const routeLayer = useMemo(() => {
   if (!filteredRoutes.length || !airports.length) return null;
 
@@ -158,7 +158,7 @@ const NetworkMap = ({ airports, routes, selectedAirport, onAirportSelect }) => {
 
   const layers = [routeLayer, airportLayer].filter(Boolean);
 
-  // Apple-style tooltips with more refined design
+  // Tooltips with more refined design
   const AirportTooltip = ({ airport }) => (
     <motion.div
       initial={{ opacity: 0, scale: 0.95, y: 5 }}
@@ -276,7 +276,7 @@ const NetworkMap = ({ airports, routes, selectedAirport, onAirportSelect }) => {
         height: isFullScreen ? '100vh' : '720px' 
       }}
     >
-      {/* Refined header with Apple typography */}
+      {/* Header */}
       <div className="flex items-center justify-between mb-6 shrink-0">
         <div>
           <h3 className="text-xl font-semibold text-slate-900">Network Analysis</h3>
@@ -352,7 +352,7 @@ const NetworkMap = ({ airports, routes, selectedAirport, onAirportSelect }) => {
         )}
       </div>
 
-      {/* Refined legend - Hidden in full screen mode */}
+      {/* Legend - Hidden in full screen mode */}
       {!isFullScreen && (
         <div className="mt-4 p-4 bg-slate-50/80 rounded-xl border border-slate-200/60 shrink-0">
           <div className="grid grid-cols-3 gap-4 text-sm">
